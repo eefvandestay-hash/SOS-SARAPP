@@ -1,0 +1,80 @@
+# Bouwt bij elke push naar main een installeerbare Android-app (APK)
+# en zet die als download onder "Releases" in deze repository.
+name: Android-build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+      KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: microsoft
+          java-version: '17'
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+
+      - name: MAUI Android-workload installeren
+        run: dotnet workload install maui-android
+
+      - name: Controles datamodel
+        run: dotnet run --project tests/Spoor.Core.Checks -c Release
+
+      - name: Ondertekensleutel klaarzetten
+        # Vaste sleutel: zo installeert elke nieuwe versie over de vorige heen.
+        if: ${{ env.KEYSTORE_B64 != '' }}
+        run: echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/spoor.keystore"
+
+      - name: Android SDK-onderdelen aanvullen
+        run: >
+          dotnet build src/Spoor.App/Spoor.App.csproj -f net10.0-android
+          -t:InstallAndroidDependencies
+          -p:AndroidSdkDirectory="$ANDROID_HOME"
+          -p:AcceptAndroidSDKLicenses=True
+
+      - name: APK bouwen
+        run: |
+          SIGN_ARGS=""
+          if [ -f "$RUNNER_TEMP/spoor.keystore" ]; then
+            SIGN_ARGS="-p:AndroidKeyStore=true -p:AndroidSigningKeyStore=$RUNNER_TEMP/spoor.keystore -p:AndroidSigningKeyAlias=spoor -p:AndroidSigningKeyPass=env:KEYSTORE_PASS -p:AndroidSigningStorePass=env:KEYSTORE_PASS"
+          fi
+          dotnet publish src/Spoor.App/Spoor.App.csproj -f net10.0-android -c Release \
+            -p:AndroidSdkDirectory="$ANDROID_HOME" \
+            -p:AndroidPackageFormats=apk \
+            -p:ApplicationVersion=${{ github.run_number }} \
+            -p:ApplicationDisplayVersion=0.1.${{ github.run_number }} \
+            $SIGN_ARGS \
+            -o out
+          ls -la out
+          cp out/*-Signed.apk "SPOOR-0.1.${{ github.run_number }}.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SPOOR-android
+          path: SPOOR-*.apk
+
+      - name: Release met download maken
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v0.1.${{ github.run_number }}" SPOOR-*.apk \
+            --title "SPOOR 0.1.${{ github.run_number }}" \
+            --notes "Automatische build van $(git log -1 --pretty=%s). Installeren: open dit bestand op je Android-telefoon en sta installatie uit onbekende bron toe."
