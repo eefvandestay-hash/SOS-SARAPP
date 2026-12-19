@@ -1,8 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <!-- iOS bouwen kan alleen met een gekoppelde Mac. Op Windows: dotnet build -f net10.0-android -->
-    <TargetFrameworks>net10.0-android;net10.0-ios</TargetFrameworks>
+    <!-- iOS alleen op Windows/Mac (Visual Studio met gekoppelde Mac); de Linux-build op GitHub maakt alleen Android. -->
+    <TargetFrameworks>net10.0-android</TargetFrameworks>
+    <TargetFrameworks Condition="!$([MSBuild]::IsOSPlatform('linux'))">$(TargetFrameworks);net10.0-ios</TargetFrameworks>
     <OutputType>Exe</OutputType>
     <RootNamespace>Spoor.App</RootNamespace>
     <UseMaui>true</UseMaui>
