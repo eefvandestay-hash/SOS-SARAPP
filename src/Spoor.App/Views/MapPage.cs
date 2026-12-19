@@ -58,6 +58,8 @@ public sealed class MapPage : ContentPage, IQueryAttributable
     private Guid? _assignmentId;
     private Guid _operationId;
     private GeoBounds? _areaBounds;
+    private MRect? _homeBox;
+    private bool _zoomPending;
     private GeoPosition? _me;
     private bool _refreshingTrack;
     private CancellationTokenSource? _downloadCts;
@@ -185,9 +187,8 @@ public sealed class MapPage : ContentPage, IQueryAttributable
 
         if (focusBounds is { } fb)
         {
-            var box = ToMercatorBox(fb.Expand(80));
-            _map.Home = n => n.ZoomToBox(box, MBoxFit.Fit);
-            _map.Navigator.ZoomToBox(box, MBoxFit.Fit);
+            _homeBox = ToMercatorBox(fb.Expand(80));
+            ZoomToArea();
         }
     }
 
@@ -324,7 +325,32 @@ public sealed class MapPage : ContentPage, IQueryAttributable
         _map.Navigator.CenterOnAndZoomTo(new MPoint(x, y), 1.2); // ≈ zoom 17
     }
 
-    private void ZoomToArea() => _map.Home?.Invoke(_map.Navigator);
+    /// <summary>
+    /// Zoom naar de sector. Heeft de kaart nog geen afmeting (net geopend), dan gebeurt het
+    /// zodra de kaart op het scherm staat.
+    /// </summary>
+    private void ZoomToArea()
+    {
+        if (_homeBox is not { } box) return;
+
+        if (_mapControl.Width > 0 && _mapControl.Height > 0)
+        {
+            _map.Navigator.ZoomToBox(box, MBoxFit.Fit);
+            return;
+        }
+        if (_zoomPending) return;
+        _zoomPending = true;
+        _mapControl.SizeChanged += OnFirstSize;
+    }
+
+    private void OnFirstSize(object? sender, EventArgs e)
+    {
+        if (_mapControl.Width <= 0 || _mapControl.Height <= 0) return;
+        _mapControl.SizeChanged -= OnFirstSize;
+        _zoomPending = false;
+        // Even wachten tot Mapsui de nieuwe afmeting zelf verwerkt heeft.
+        Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(250), ZoomToArea);
+    }
 
     private async Task DownloadAsync()
     {
