@@ -1,0 +1,410 @@
+using BruTile.Predefined;
+using BruTile.Web;
+using Mapsui;
+using Mapsui.Layers;
+using Mapsui.Nts;
+using Mapsui.Projections;
+using Mapsui.Tiling.Layers;
+using Mapsui.UI.Maui;
+using Spoor.App.Data;
+using Spoor.App.Mapping;
+using Spoor.App.Services;
+using Spoor.Core.Domain;
+using Spoor.Core.Geo;
+using LabelStyle = Mapsui.Styles.LabelStyle;
+using MBrush = Mapsui.Styles.Brush;
+using MColor = Mapsui.Styles.Color;
+using MOffset = Mapsui.Styles.Offset;
+using MPen = Mapsui.Styles.Pen;
+using NtsCoordinate = NetTopologySuite.Geometries.Coordinate;
+using NtsLinearRing = NetTopologySuite.Geometries.LinearRing;
+using NtsLineString = NetTopologySuite.Geometries.LineString;
+using NtsPolygon = NetTopologySuite.Geometries.Polygon;
+using SymbolStyle = Mapsui.Styles.SymbolStyle;
+using VectorStyle = Mapsui.Styles.VectorStyle;
+
+namespace Spoor.App.Views;
+
+/// <summary>
+/// Kaart met PDOK-achtergrond, sectoren, eigen track(s), waarnemingen en eigen positie.
+/// Opgebouwd in code (geen XAML) om de Mapsui-koppeling overzichtelijk te houden.
+/// </summary>
+public sealed class MapPage : ContentPage, IQueryAttributable
+{
+    private static readonly MColor Orange = new(245, 124, 0);
+    private static readonly MColor Grey = new(107, 114, 128);
+    private static readonly MColor Blue = new(30, 136, 229);
+    private static readonly MColor Red = new(198, 40, 40);
+    private static readonly MColor White = new(255, 255, 255);
+    private static readonly MColor Dark = new(27, 31, 36);
+
+    private readonly EntityStore _store;
+    private readonly TrackPointStore _points;
+    private readonly TrackRecorder _recorder;
+    private readonly AppSession _session;
+    private readonly OfflineMapService _offline;
+
+    private readonly MapControl _mapControl = new();
+    private readonly Mapsui.Map _map = new();
+    private readonly MemoryLayer _segmentLayer = new("Sectoren") { Style = null };
+    private readonly MemoryLayer _trackLayer = new("Tracks") { Style = null };
+    private readonly MemoryLayer _clueLayer = new("Waarnemingen") { Style = null };
+    private readonly MemoryLayer _meLayer = new("Ik") { Style = null };
+
+    private readonly Label _status = new() { FontSize = 13, TextColor = Colors.White };
+    private readonly Border _statusBorder;
+    private readonly Button _downloadButton;
+
+    private Guid? _assignmentId;
+    private Guid _operationId;
+    private GeoBounds? _areaBounds;
+    private GeoPosition? _me;
+    private bool _refreshingTrack;
+    private CancellationTokenSource? _downloadCts;
+
+    public MapPage(EntityStore store, TrackPointStore points, TrackRecorder recorder, AppSession session, OfflineMapService offline)
+    {
+        _store = store;
+        _points = points;
+        _recorder = recorder;
+        _session = session;
+        _offline = offline;
+        Title = "Kaart";
+
+        var source = new HttpTileSource(new GlobalSphericalMercator(), OfflineMapService.UrlTemplate,
+            name: "PDOK BRT", persistentCache: new PdokTileCache(offline));
+        var tiles = new TileLayer(source) { Name = "PDOK" };
+
+        _map.Layers.Add(tiles);
+        _map.Layers.Add(_segmentLayer);
+        _map.Layers.Add(_trackLayer);
+        _map.Layers.Add(_clueLayer);
+        _map.Layers.Add(_meLayer);
+        _map.Navigator.RotationLock = true;
+        _mapControl.Map = _map;
+
+        var meButton = MakeButton("Mijn positie", (_, _) => CenterOnMe());
+        var areaButton = MakeButton("Sector", (_, _) => ZoomToArea());
+        _downloadButton = MakeButton("Kaart offline", async (_, _) => await DownloadAsync());
+
+        var buttons = new Grid
+        {
+            ColumnDefinitions =
+            {
+                new ColumnDefinition(GridLength.Star),
+                new ColumnDefinition(GridLength.Star),
+                new ColumnDefinition(GridLength.Star),
+            },
+            ColumnSpacing = 8,
+        };
+        buttons.Add(meButton, 0);
+        buttons.Add(areaButton, 1);
+        buttons.Add(_downloadButton, 2);
+
+        _statusBorder = new Border
+        {
+            BackgroundColor = Color.FromArgb("#CC1B1F24"),
+            Padding = new Thickness(10, 6),
+            IsVisible = false,
+            Content = _status,
+        };
+
+        var overlay = new VerticalStackLayout
+        {
+            Padding = new Thickness(12),
+            Spacing = 8,
+            VerticalOptions = LayoutOptions.End,
+            Children = { _statusBorder, buttons },
+        };
+
+        var attribution = new Label
+        {
+            Text = "© Kadaster / PDOK",
+            FontSize = 11,
+            TextColor = Color.FromArgb("#1B1F24"),
+            BackgroundColor = Color.FromArgb("#B3FFFFFF"),
+            Padding = new Thickness(4, 1),
+            HorizontalOptions = LayoutOptions.End,
+            VerticalOptions = LayoutOptions.Start,
+            Margin = new Thickness(0, 4, 4, 0),
+        };
+
+        Content = new Grid { Children = { _mapControl, attribution, overlay } };
+    }
+
+    // ---------- Navigatie ----------
+
+    public void ApplyQueryAttributes(IDictionary<string, object> query)
+    {
+        if (query.TryGetValue("assignmentId", out var raw) && Guid.TryParse(raw?.ToString(), out var id))
+            _assignmentId = id;
+    }
+
+    protected override async void OnAppearing()
+    {
+        base.OnAppearing();
+        _recorder.StatsChanged += OnStatsChanged;
+        await LoadAsync();
+    }
+
+    protected override void OnDisappearing()
+    {
+        _recorder.StatsChanged -= OnStatsChanged;
+        base.OnDisappearing();
+    }
+
+    // ---------- Data laden ----------
+
+    private async Task LoadAsync()
+    {
+        Assignment? assignment = _assignmentId is { } aid ? await _store.GetAsync<Assignment>(aid) : null;
+        _operationId = assignment?.OperationId ?? _session.ActiveOperationId ?? Guid.Empty;
+        if (_operationId == Guid.Empty) return;
+
+        Title = assignment is null ? "Kaart" : $"Kaart · {assignment.Code}";
+
+        var segments = await _store.ListAsync<Segment>(_operationId);
+        var mySegment = assignment is null ? null : segments.FirstOrDefault(s => s.Id == assignment.SegmentId);
+
+        _segmentLayer.Features = segments.Where(s => s.Boundary.Count >= 3)
+            .Select(s => SegmentFeature(s, highlighted: s.Id == mySegment?.Id || mySegment is null))
+            .ToList();
+        _segmentLayer.DataHasChanged();
+
+        var clues = await _store.ListAsync<Clue>(_operationId);
+        _clueLayer.Features = clues.Select(ClueFeature).ToList();
+        _clueLayer.DataHasChanged();
+
+        await RefreshTracksAsync();
+        await RefreshMeAsync(requestFix: true);
+
+        // Inzoomen op de eigen sector, anders op het hele gebied.
+        var focus = mySegment is not null ? mySegment.Boundary : segments.SelectMany(s => s.Boundary);
+        var focusBounds = GeoBounds.Around(focus);
+        _areaBounds = GeoBounds.Around(segments.SelectMany(s => s.Boundary))?.Expand(500);
+
+        if (focusBounds is { } fb)
+        {
+            var box = ToMercatorBox(fb.Expand(80));
+            _map.Home = n => n.ZoomToBox(box, MBoxFit.Fit);
+            _map.Navigator.ZoomToBox(box, MBoxFit.Fit);
+        }
+    }
+
+    private async Task RefreshTracksAsync()
+    {
+        var tracks = (await _store.ListAsync<Track>(_operationId))
+            .Where(t => t.MemberId == _session.MemberId && (_assignmentId is null || t.AssignmentId == _assignmentId))
+            .ToList();
+
+        // De lopende track staat misschien nog niet (bijgewerkt) in de opslag.
+        if (_recorder.Stats.TrackId is { } activeId && tracks.All(t => t.Id != activeId))
+            tracks.Add(new Track { Id = activeId });
+
+        var features = new List<IFeature>();
+        foreach (var track in tracks)
+        {
+            var pts = await _points.GetAsync(track.Id);
+            if (pts.Count < 2) continue;
+            var line = new NtsLineString(pts.Select(p => ToMercator(p.Latitude, p.Longitude)).ToArray());
+            var f = new GeometryFeature(line);
+            f.Styles.Add(new VectorStyle { Line = new MPen(Blue, 4) });
+            features.Add(f);
+        }
+        _trackLayer.Features = features;
+        _trackLayer.DataHasChanged();
+    }
+
+    private async Task RefreshMeAsync(bool requestFix)
+    {
+        if (_recorder.LastSample is { } s && DateTimeOffset.UtcNow - s.Timestamp < TimeSpan.FromMinutes(2))
+        {
+            _me = s.ToPosition();
+        }
+        else if (requestFix)
+        {
+            try
+            {
+                var loc = await Geolocation.Default.GetLastKnownLocationAsync()
+                          ?? await Geolocation.Default.GetLocationAsync(
+                              new GeolocationRequest(GeolocationAccuracy.Medium, TimeSpan.FromSeconds(10)));
+                if (loc is not null) _me = new GeoPosition(loc.Latitude, loc.Longitude, null, loc.Accuracy);
+            }
+            catch (Exception) { /* geen locatie: kaart werkt verder gewoon */ }
+        }
+
+        if (_me is not { } me) return;
+        var (x, y) = SphericalMercator.FromLonLat(me.Longitude, me.Latitude);
+        var f = new PointFeature(x, y);
+        f.Styles.Add(new SymbolStyle
+        {
+            SymbolScale = 0.7,
+            Fill = new MBrush(Blue),
+            Outline = new MPen(White, 3),
+        });
+        _meLayer.Features = [f];
+        _meLayer.DataHasChanged();
+    }
+
+    private void OnStatsChanged(object? sender, TrackStats stats) =>
+        MainThread.BeginInvokeOnMainThread(async () =>
+        {
+            if (_refreshingTrack) return;
+            _refreshingTrack = true;
+            try
+            {
+                await RefreshTracksAsync();
+                await RefreshMeAsync(requestFix: false);
+            }
+            finally
+            {
+                _refreshingTrack = false;
+            }
+        });
+
+    // ---------- Features ----------
+
+    private static IFeature SegmentFeature(Segment s, bool highlighted)
+    {
+        var ring = s.Boundary.Append(s.Boundary[0]).Select(p => ToMercator(p.Latitude, p.Longitude)).ToArray();
+        var f = new GeometryFeature(new NtsPolygon(new NtsLinearRing(ring)));
+        var colour = highlighted ? Orange : Grey;
+        f.Styles.Add(new VectorStyle
+        {
+            Fill = new MBrush(new MColor(colour.R, colour.G, colour.B, highlighted ? 50 : 25)),
+            Outline = new MPen(colour, highlighted ? 4 : 2),
+        });
+        f.Styles.Add(new LabelStyle
+        {
+            Text = s.Code,
+            ForeColor = White,
+            BackColor = new MBrush(highlighted ? Orange : Grey),
+        });
+        return f;
+    }
+
+    private static IFeature ClueFeature(Clue c)
+    {
+        var (x, y) = SphericalMercator.FromLonLat(c.Position.Longitude, c.Position.Latitude);
+        var f = new PointFeature(x, y);
+        f.Styles.Add(new SymbolStyle { SymbolScale = 0.55, Fill = new MBrush(Red), Outline = new MPen(White, 2) });
+        f.Styles.Add(new LabelStyle
+        {
+            Text = c.Code,
+            ForeColor = White,
+            BackColor = new MBrush(Dark),
+            Offset = new MOffset(0, -22),
+        });
+        return f;
+    }
+
+    private static NtsCoordinate ToMercator(double lat, double lon)
+    {
+        var (x, y) = SphericalMercator.FromLonLat(lon, lat);
+        return new NtsCoordinate(x, y);
+    }
+
+    private static MRect ToMercatorBox(GeoBounds b)
+    {
+        var (minX, minY) = SphericalMercator.FromLonLat(b.MinLongitude, b.MinLatitude);
+        var (maxX, maxY) = SphericalMercator.FromLonLat(b.MaxLongitude, b.MaxLatitude);
+        return new MRect(minX, minY, maxX, maxY);
+    }
+
+    // ---------- Knoppen ----------
+
+    private void CenterOnMe()
+    {
+        if (_me is not { } me)
+        {
+            ShowStatus("Nog geen positie bekend.");
+            return;
+        }
+        var (x, y) = SphericalMercator.FromLonLat(me.Longitude, me.Latitude);
+        _map.Navigator.CenterOnAndZoomTo(new MPoint(x, y), 1.2); // ≈ zoom 17
+    }
+
+    private void ZoomToArea() => _map.Home?.Invoke(_map.Navigator);
+
+    private async Task DownloadAsync()
+    {
+        if (_downloadCts is not null)
+        {
+            _downloadCts.Cancel();
+            return;
+        }
+        if (_areaBounds is not { } area)
+        {
+            ShowStatus("Geen zoekgebied bekend.");
+            return;
+        }
+
+        int missing = _offline.CountMissing(area);
+        if (missing == 0)
+        {
+            ShowStatus($"Dit gebied staat al offline op de telefoon ({OfflineMapService.CacheSizeBytes() / 1_048_576.0:0} MB kaart opgeslagen).");
+            return;
+        }
+        if (Connectivity.Current.NetworkAccess != NetworkAccess.Internet)
+        {
+            ShowStatus("Geen internet. Sla de kaart op vóór je het veld in gaat.");
+            return;
+        }
+
+        double estimateMb = missing * 0.02;
+        bool ok = await DisplayAlertAsync("Kaart offline opslaan?",
+            $"Het zoekgebied plus 500 m rand: {missing} kaarttegels, ongeveer {estimateMb:0} MB. Liefst via wifi.",
+            "Opslaan", "Annuleren");
+        if (!ok) return;
+
+        _downloadCts = new CancellationTokenSource();
+        _downloadButton.Text = "Stoppen";
+        var progress = new Progress<(int Done, int Total)>(p => ShowStatus($"Kaart opslaan… {p.Done} / {p.Total}", keep: true));
+        try
+        {
+            int failed = await _offline.DownloadAsync(area, progress, _downloadCts.Token);
+            ShowStatus(failed == 0
+                ? "Kaart van het zoekgebied staat offline op de telefoon."
+                : $"Klaar, maar {failed} tegels mislukt. Tik nogmaals om ze opnieuw te proberen.");
+        }
+        catch (OperationCanceledException)
+        {
+            ShowStatus("Opslaan gestopt. Wat al binnen is, blijft bewaard.");
+        }
+        finally
+        {
+            _downloadCts.Dispose();
+            _downloadCts = null;
+            _downloadButton.Text = "Kaart offline";
+        }
+    }
+
+    private CancellationTokenSource? _statusCts;
+
+    private void ShowStatus(string text, bool keep = false)
+    {
+        _status.Text = text;
+        _statusBorder.IsVisible = true;
+        _statusCts?.Cancel();
+        if (keep) return;
+
+        var cts = _statusCts = new CancellationTokenSource();
+        _ = Task.Delay(TimeSpan.FromSeconds(5), cts.Token).ContinueWith(t =>
+        {
+            if (!t.IsCanceled) MainThread.BeginInvokeOnMainThread(() => _statusBorder.IsVisible = false);
+        }, TaskScheduler.Default);
+    }
+
+    private static Button MakeButton(string text, EventHandler onClick)
+    {
+        var b = new Button
+        {
+            Text = text,
+            FontSize = 15,
+            Padding = new Thickness(6, 0),
+            BackgroundColor = Color.FromArgb("#1B1F24"),
+        };
+        b.Clicked += onClick;
+        return b;
+    }
+}

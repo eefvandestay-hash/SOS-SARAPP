@@ -6,6 +6,10 @@
              x:DataType="vm:AssignmentDetailViewModel"
              Title="{Binding Code}">
 
+    <ContentPage.ToolbarItems>
+        <ToolbarItem Text="Kaart" Command="{Binding OpenMapCommand}" />
+    </ContentPage.ToolbarItems>
+
     <Grid RowDefinitions="*,Auto">
 
         <ScrollView>
@@ -78,6 +82,7 @@
         <VerticalStackLayout Grid.Row="1" Padding="12" Spacing="10" BackgroundColor="{StaticResource Surface}">
             <ActivityIndicator IsRunning="{Binding IsBusy}" IsVisible="{Binding IsBusy}" Color="{StaticResource Primary}" />
 
+            <Button Text="🗺  Kaart" Command="{Binding OpenMapCommand}" BackgroundColor="{StaticResource Dark}" />
             <Button Text="Start opdracht" Command="{Binding StartCommand}" IsVisible="{Binding CanStart}" />
             <Button Text="Tracking hervatten" Command="{Binding ResumeCommand}" IsVisible="{Binding CanResume}" />
             <Button Text="Waarneming melden" Command="{Binding ReportClueCommand}" IsVisible="{Binding CanComplete}"

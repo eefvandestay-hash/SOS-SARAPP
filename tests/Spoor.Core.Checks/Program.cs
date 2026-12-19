@@ -106,6 +106,16 @@ Check("stilstand: hartslagpunt na 60 s", f.Evaluate(S(66, 10), out _) == Spoor.C
 Check("oude meting geweigerd", f.Evaluate(S(30, 20), out _) == Spoor.Core.Tracking.FilterDecision.RejectedOutOfOrder);
 Check("0,0 geweigerd", f.Evaluate(new(ts.AddSeconds(200), 0, 0), out _) == Spoor.Core.Tracking.FilterDecision.RejectedInvalid);
 
+Console.WriteLine("Kaarttegels");
+// Amsterdam Dam (52.3731, 4.8926) op zoom 15 = 16829/10768 (onafhankelijk nagerekend)
+var dam = WebMercatorTiles.TileAt(52.3731, 4.8926, 15);
+Check("tegel Dam z15 = 16829/10768", dam.X == 16829 && dam.Y == 10768, $"{dam.X}/{dam.Y}");
+Check("z0 = één tegel", WebMercatorTiles.TileAt(52, 5, 0) == new TileId(0, 0, 0));
+var area = GeoBounds.Around(square)!.Value.Expand(200);
+int count = WebMercatorTiles.CountTiles(area, 12, 17);
+Check("telling = opsomming", count == WebMercatorTiles.TilesFor(area, 12, 17).Count(), $"{count}");
+Check("klein gebied: weinig tegels (< 100)", count is > 6 and < 100, $"{count}");
+
 Console.WriteLine();
 Console.WriteLine($"{passed} geslaagd, {failed} mislukt");
 return failed == 0 ? 0 : 1;

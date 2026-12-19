@@ -115,6 +115,9 @@ public partial class AssignmentsViewModel(
     }
 
     [RelayCommand]
+    private Task OpenMapAsync() => Shell.Current.GoToAsync(nameof(MapPage));
+
+    [RelayCommand]
     private Task OpenAsync(AssignmentItem item) =>
         Shell.Current.GoToAsync($"{nameof(AssignmentDetailPage)}?id={item.Id}");
 }

@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Logging;
+using SkiaSharp.Views.Maui.Controls.Hosting;
 using Spoor.App.Data;
 using Spoor.App.Services;
 using Spoor.App.ViewModels;
@@ -11,7 +12,7 @@ public static class MauiProgram
     public static MauiApp CreateMauiApp()
     {
         var builder = MauiApp.CreateBuilder();
-        builder.UseMauiApp<App>();
+        builder.UseMauiApp<App>().UseSkiaSharp(); // SkiaSharp is nodig voor de kaart (Mapsui)
 
         // Opslag
         builder.Services.AddSingleton(_ =>
@@ -25,6 +26,7 @@ public static class MauiProgram
         builder.Services.AddSingleton<TrackRecorder>();
         builder.Services.AddSingleton<MediaStore>();
         builder.Services.AddSingleton<ClueService>();
+        builder.Services.AddSingleton<OfflineMapService>();
 #if ANDROID
         builder.Services.AddSingleton<ILocationTracker, Spoor.App.Droid.AndroidLocationTracker>();
 #elif IOS
@@ -38,6 +40,7 @@ public static class MauiProgram
         builder.Services.AddTransient<AssignmentDetailPage>();
         builder.Services.AddTransient<ClueReportViewModel>();
         builder.Services.AddTransient<ClueReportPage>();
+        builder.Services.AddTransient<MapPage>();
 
 #if DEBUG
         builder.Logging.AddDebug();

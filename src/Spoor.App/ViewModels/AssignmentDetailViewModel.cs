@@ -197,6 +197,12 @@ public partial class AssignmentDetailViewModel : ObservableObject, IQueryAttribu
     }
 
     [RelayCommand]
+    private Task OpenMapAsync() =>
+        _assignment is null
+            ? Task.CompletedTask
+            : Shell.Current.GoToAsync($"{nameof(MapPage)}?assignmentId={_assignment.Id}");
+
+    [RelayCommand]
     private async Task ReopenAsync()
     {
         if (_assignment is null || IsBusy) return;
