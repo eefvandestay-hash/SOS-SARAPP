@@ -64,6 +64,7 @@ public partial class AssignmentDetailViewModel : ObservableObject, IQueryAttribu
     [ObservableProperty] private bool canStart;
     [ObservableProperty] private bool canResume;
     [ObservableProperty] private bool canComplete;
+    [ObservableProperty] private bool canReopen;
     [ObservableProperty] private bool isRecording;
     [ObservableProperty] private bool isBusy;
 
@@ -129,6 +130,7 @@ public partial class AssignmentDetailViewModel : ObservableObject, IQueryAttribu
         CanStart = a.Status is AssignmentStatus.Issued or AssignmentStatus.Accepted && !recordingOther;
         CanResume = a.Status == AssignmentStatus.InProgress && !_recorder.IsRecording;
         CanComplete = a.Status == AssignmentStatus.InProgress;
+        CanReopen = a.Status == AssignmentStatus.Completed;
 
         if (recordingThis) _timer.Start(); else _timer.Stop();
         UpdateTrackingDisplay(_recorder.Stats);
@@ -186,6 +188,30 @@ public partial class AssignmentDetailViewModel : ObservableObject, IQueryAttribu
 
             _assignment.CompletedAt = DateTimeOffset.UtcNow;
             await ChangeStatusAsync(AssignmentStatus.Completed, "Opdracht afgerond");
+            Refresh();
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task ReopenAsync()
+    {
+        if (_assignment is null || IsBusy) return;
+
+        bool ok = await Shell.Current.DisplayAlertAsync(
+            "Opdracht heropenen?",
+            $"{_assignment.Code} gaat terug naar Bezig. Start daarna de tracking opnieuw. De eerdere track en waarnemingen blijven bewaard.",
+            "Heropenen", "Annuleren");
+        if (!ok) return;
+
+        try
+        {
+            IsBusy = true;
+            _assignment.CompletedAt = null;
+            await ChangeStatusAsync(AssignmentStatus.InProgress, "Opdracht heropend");
             Refresh();
         }
         finally

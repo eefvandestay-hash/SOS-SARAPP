@@ -14,6 +14,16 @@ public sealed class LocalDatabase(string path)
 
     public string Path { get; } = path;
 
+    /// <summary>Alles wissen (alleen voor de demo/testen).</summary>
+    public async Task ResetAsync()
+    {
+        var db = await GetAsync();
+        await db.DeleteAllAsync<EntityRow>();
+        await db.DeleteAllAsync<OutboxRow>();
+        await db.DeleteAllAsync<TrackPointRow>();
+        await db.DeleteAllAsync<TrackUploadRow>();
+    }
+
     public async Task<SQLiteAsyncConnection> GetAsync()
     {
         if (_initialized) return _connection;

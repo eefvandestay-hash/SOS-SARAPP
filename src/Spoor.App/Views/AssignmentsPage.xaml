@@ -6,6 +6,11 @@
              x:DataType="vm:AssignmentsViewModel"
              Title="{Binding Title}">
 
+    <ContentPage.ToolbarItems>
+        <ToolbarItem Text="Vernieuwen" Command="{Binding LoadCommand}" Order="Primary" />
+        <ToolbarItem Text="Demo opnieuw beginnen" Command="{Binding ResetDemoCommand}" Order="Secondary" />
+    </ContentPage.ToolbarItems>
+
     <Grid RowDefinitions="*,Auto">
 
         <RefreshView Command="{Binding LoadCommand}" IsRefreshing="{Binding IsRefreshing}">

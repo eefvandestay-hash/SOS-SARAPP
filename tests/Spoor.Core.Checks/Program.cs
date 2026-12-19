@@ -47,6 +47,8 @@ Check("Vondst wint van Niets", StatusRules.Merge(CheckPointStatus.CheckedNothing
 Check("Vervallen verliest van Gecontroleerd", StatusRules.Merge(CheckPointStatus.Dismissed, CheckPointStatus.CheckedNothing) == CheckPointStatus.CheckedNothing);
 Check("Bevestigd wint van Niet relevant", StatusRules.Merge(ClueStatus.NotRelevant, ClueStatus.Confirmed) == ClueStatus.Confirmed);
 Check("Concept → Bezig niet toegestaan", !StatusRules.CanTransition(AssignmentStatus.Draft, AssignmentStatus.InProgress));
+Check("Afgerond → Bezig (heropenen) toegestaan", StatusRules.CanTransition(AssignmentStatus.Completed, AssignmentStatus.InProgress));
+Check("Gedebrieft → Bezig niet toegestaan", !StatusRules.CanTransition(AssignmentStatus.Debriefed, AssignmentStatus.InProgress));
 
 Console.WriteLine("Conflicten");
 var now = DateTimeOffset.UtcNow;

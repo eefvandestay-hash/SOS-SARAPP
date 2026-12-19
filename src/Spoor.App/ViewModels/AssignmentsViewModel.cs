@@ -24,7 +24,8 @@ public partial class AssignmentsViewModel(
     EntityStore store,
     AppSession session,
     DemoSeeder seeder,
-    TrackRecorder recorder) : ObservableObject
+    TrackRecorder recorder,
+    LocalDatabase database) : ObservableObject
 {
     public ObservableCollection<AssignmentItem> Items { get; } = [];
 
@@ -86,12 +87,31 @@ public partial class AssignmentsViewModel(
             }
 
             int pending = await store.CountPendingAsync();
-            PendingSyncText = pending == 0 ? "Alles verstuurd" : $"{pending} wijziging(en) wachten op verbinding";
+            // Er is nog geen server gekoppeld: alles blijft veilig op de telefoon tot de sync er is.
+            PendingSyncText = pending == 0
+                ? "Niets te versturen"
+                : $"{pending} wijziging(en) veilig op de telefoon bewaard · versturen volgt zodra de server er is";
         }
         finally
         {
             IsRefreshing = false;
         }
+    }
+
+    [RelayCommand]
+    private async Task ResetDemoAsync()
+    {
+        bool ok = await Shell.Current.DisplayAlertAsync(
+            "Demo opnieuw beginnen?",
+            "Alle opdrachten, tracks, waarnemingen en foto's op deze telefoon worden gewist en de oefenactie begint opnieuw.",
+            "Wissen", "Annuleren");
+        if (!ok) return;
+
+        if (recorder.IsRecording) await recorder.StopAsync();
+        await database.ResetAsync();
+        try { Directory.Delete(MediaStore.Root, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        session.ActiveOperationId = null;
+        await LoadAsync();
     }
 
     [RelayCommand]

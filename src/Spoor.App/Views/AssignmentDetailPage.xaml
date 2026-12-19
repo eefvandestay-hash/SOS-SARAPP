@@ -84,6 +84,8 @@
                     BackgroundColor="{StaticResource Dark}" />
             <Button Text="Opdracht afronden" Command="{Binding CompleteCommand}" IsVisible="{Binding CanComplete}"
                     BackgroundColor="{StaticResource Success}" />
+            <Button Text="Opdracht heropenen" Command="{Binding ReopenCommand}" IsVisible="{Binding CanReopen}"
+                    BackgroundColor="{StaticResource Muted}" />
         </VerticalStackLayout>
     </Grid>
 </ContentPage>

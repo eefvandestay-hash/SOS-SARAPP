@@ -25,6 +25,8 @@ public static class StatusRules
         (AssignmentStatus.Issued or AssignmentStatus.Accepted, AssignmentStatus.InProgress) => true,
         (AssignmentStatus.InProgress, AssignmentStatus.Completed) => true,
         (AssignmentStatus.Completed, AssignmentStatus.Debriefed) => true,
+        // Heropenen: per ongeluk afgerond, of het team moet terug de sector in.
+        (AssignmentStatus.Completed, AssignmentStatus.InProgress) => true,
         (< AssignmentStatus.Completed, AssignmentStatus.Cancelled) => true,
         _ => false,
     };
