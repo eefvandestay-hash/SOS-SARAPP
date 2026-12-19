@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:vm="clr-namespace:Spoor.App.ViewModels"
+             x:Class="Spoor.App.Views.AssignmentsPage"
+             x:DataType="vm:AssignmentsViewModel"
+             Title="{Binding Title}">
+
+    <Grid RowDefinitions="*,Auto">
+
+        <RefreshView Command="{Binding LoadCommand}" IsRefreshing="{Binding IsRefreshing}">
+            <CollectionView ItemsSource="{Binding Items}" SelectionMode="None" Margin="12,12,12,0">
+                <CollectionView.ItemsLayout>
+                    <LinearItemsLayout Orientation="Vertical" ItemSpacing="10" />
+                </CollectionView.ItemsLayout>
+
+                <CollectionView.EmptyView>
+                    <VerticalStackLayout Padding="24" Spacing="8" VerticalOptions="Center">
+                        <Label Text="Geen opdrachten" Style="{StaticResource Heading}" HorizontalTextAlignment="Center" />
+                        <Label Text="Zodra de zoekleider je team een opdracht geeft, verschijnt die hier."
+                               Style="{StaticResource Caption}" HorizontalTextAlignment="Center" />
+                    </VerticalStackLayout>
+                </CollectionView.EmptyView>
+
+                <CollectionView.ItemTemplate>
+                    <DataTemplate x:DataType="vm:AssignmentItem">
+                        <Border>
+                            <Border.GestureRecognizers>
+                                <TapGestureRecognizer
+                                    Command="{Binding OpenCommand, Source={RelativeSource AncestorType={x:Type vm:AssignmentsViewModel}}, x:DataType=vm:AssignmentsViewModel}"
+                                    CommandParameter="{Binding .}" />
+                            </Border.GestureRecognizers>
+
+                            <Grid ColumnDefinitions="64,*,Auto" ColumnSpacing="14">
+                                <!-- Sectorcode groot: zo noem je hem ook over de portofoon -->
+                                <Border Grid.Column="0" BackgroundColor="{StaticResource Dark}" Padding="0"
+                                        HeightRequest="56" WidthRequest="56" StrokeShape="RoundRectangle 10">
+                                    <Label Text="{Binding SegmentCode}" TextColor="White" FontSize="22" FontAttributes="Bold"
+                                           HorizontalOptions="Center" VerticalOptions="Center" />
+                                </Border>
+
+                                <VerticalStackLayout Grid.Column="1" VerticalOptions="Center" Spacing="2">
+                                    <Label Text="{Binding Code}" FontAttributes="Bold" FontSize="18" />
+                                    <Label Text="{Binding Subtitle}" Style="{StaticResource Caption}" />
+                                </VerticalStackLayout>
+
+                                <Border Grid.Column="2" BackgroundColor="{Binding StatusColour}" Padding="10,4"
+                                        StrokeShape="RoundRectangle 20" VerticalOptions="Center">
+                                    <Label Text="{Binding StatusText}" TextColor="White" FontSize="13" FontAttributes="Bold" />
+                                </Border>
+                            </Grid>
+                        </Border>
+                    </DataTemplate>
+                </CollectionView.ItemTemplate>
+            </CollectionView>
+        </RefreshView>
+
+        <Label Grid.Row="1" Text="{Binding PendingSyncText}" Style="{StaticResource Caption}"
+               HorizontalTextAlignment="Center" Padding="8" />
+    </Grid>
+</ContentPage>

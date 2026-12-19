@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:vm="clr-namespace:Spoor.App.ViewModels"
+             x:Class="Spoor.App.Views.AssignmentDetailPage"
+             x:DataType="vm:AssignmentDetailViewModel"
+             Title="{Binding Code}">
+
+    <Grid RowDefinitions="*,Auto">
+
+        <ScrollView>
+            <VerticalStackLayout Padding="12" Spacing="12">
+
+                <!-- Kop -->
+                <Border>
+                    <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto">
+                        <Label Text="{Binding SegmentText}" Style="{StaticResource Heading}" />
+                        <Border Grid.Column="1" BackgroundColor="{Binding StatusColour}" Padding="12,4"
+                                StrokeShape="RoundRectangle 20" VerticalOptions="Center">
+                            <Label Text="{Binding StatusText}" TextColor="White" FontAttributes="Bold" FontSize="14" />
+                        </Border>
+                        <Label Grid.Row="1" Grid.ColumnSpan="2" Text="{Binding SegmentDetails}" Style="{StaticResource Caption}" />
+                    </Grid>
+                </Border>
+
+                <!-- Opdracht -->
+                <Border>
+                    <VerticalStackLayout Spacing="6">
+                        <Label Text="Methode" Style="{StaticResource Caption}" />
+                        <Label Text="{Binding MethodText}" FontAttributes="Bold" />
+                        <Label Text="Instructies" Style="{StaticResource Caption}" Margin="0,8,0,0"
+                               IsVisible="{Binding HasInstructions}" />
+                        <Label Text="{Binding Instructions}" IsVisible="{Binding HasInstructions}" />
+                    </VerticalStackLayout>
+                </Border>
+
+                <!-- Tracking (alleen tijdens opname) -->
+                <Border IsVisible="{Binding IsRecording}" BackgroundColor="{StaticResource Dark}">
+                    <VerticalStackLayout Spacing="12">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <Label Text="● GPS-track loopt" TextColor="#66BB6A" FontAttributes="Bold" />
+                            <Border Grid.Column="1" BackgroundColor="{Binding GpsColour}" Padding="10,3"
+                                    StrokeShape="RoundRectangle 20">
+                                <Label Text="{Binding GpsText}" TextColor="White" FontSize="13" FontAttributes="Bold" />
+                            </Border>
+                        </Grid>
+                        <Grid ColumnDefinitions="*,*,*">
+                            <VerticalStackLayout>
+                                <Label Text="{Binding ElapsedText}" Style="{StaticResource BigValue}" TextColor="White" />
+                                <Label Text="tijd" TextColor="#9CA3AF" FontSize="13" HorizontalTextAlignment="Center" />
+                            </VerticalStackLayout>
+                            <VerticalStackLayout Grid.Column="1">
+                                <Label Text="{Binding DistanceText}" Style="{StaticResource BigValue}" TextColor="White" />
+                                <Label Text="afstand" TextColor="#9CA3AF" FontSize="13" HorizontalTextAlignment="Center" />
+                            </VerticalStackLayout>
+                            <VerticalStackLayout Grid.Column="2">
+                                <Label Text="{Binding PointsText}" Style="{StaticResource BigValue}" TextColor="White" />
+                                <Label Text="punten" TextColor="#9CA3AF" FontSize="13" HorizontalTextAlignment="Center" />
+                            </VerticalStackLayout>
+                        </Grid>
+                        <Label Text="Je mag het scherm uitzetten of de app wegklikken; de track loopt door."
+                               TextColor="#9CA3AF" FontSize="13" />
+                    </VerticalStackLayout>
+                </Border>
+
+            </VerticalStackLayout>
+        </ScrollView>
+
+        <!-- Actieknoppen onderaan, met duim bereikbaar -->
+        <VerticalStackLayout Grid.Row="1" Padding="12" Spacing="10" BackgroundColor="{StaticResource Surface}">
+            <ActivityIndicator IsRunning="{Binding IsBusy}" IsVisible="{Binding IsBusy}" Color="{StaticResource Primary}" />
+
+            <Button Text="Start opdracht" Command="{Binding StartCommand}" IsVisible="{Binding CanStart}" />
+            <Button Text="Tracking hervatten" Command="{Binding ResumeCommand}" IsVisible="{Binding CanResume}" />
+            <Button Text="Waarneming melden" Command="{Binding ReportClueCommand}" IsVisible="{Binding CanComplete}"
+                    BackgroundColor="{StaticResource Dark}" />
+            <Button Text="Opdracht afronden" Command="{Binding CompleteCommand}" IsVisible="{Binding CanComplete}"
+                    BackgroundColor="{StaticResource Success}" />
+        </VerticalStackLayout>
+    </Grid>
+</ContentPage>
