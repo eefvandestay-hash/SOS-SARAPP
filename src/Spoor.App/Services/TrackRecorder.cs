@@ -36,11 +36,15 @@ public sealed class TrackRecorder(
     private int _pointsSinceSummarySave;
     private double? _lastAccuracy;
     private DateTimeOffset? _lastFixAt;
+    private LocationSample? _lastSample;
 
     /// <summary>Na elk geaccepteerd punt en bij start/stop. Kan op elke thread komen.</summary>
     public event EventHandler<TrackStats>? StatsChanged;
 
     public bool IsRecording => _track is not null;
+
+    /// <summary>Laatste ruwe GPS-meting tijdens opname (voor waarnemingen: geen extra GPS-aanvraag nodig).</summary>
+    public LocationSample? LastSample => _lastSample;
     public Guid? ActiveAssignmentId => _track?.AssignmentId;
 
     public TrackStats Stats => new(
@@ -77,6 +81,7 @@ public sealed class TrackRecorder(
             _pointsSinceSummarySave = 0;
             _lastAccuracy = null;
             _lastFixAt = null;
+            _lastSample = null;
 
             tracker.LocationReceived += OnLocation;
             await tracker.StartAsync(notificationText);
@@ -124,6 +129,7 @@ public sealed class TrackRecorder(
                 if (_track is null) return;
 
                 _lastFixAt = sample.Timestamp;
+                _lastSample = sample;
                 _lastAccuracy = sample.AccuracyMeters;
 
                 var decision = _filter.Evaluate(sample, out double distance);

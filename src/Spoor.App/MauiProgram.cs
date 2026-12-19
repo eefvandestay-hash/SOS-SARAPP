@@ -23,6 +23,8 @@ public static class MauiProgram
         builder.Services.AddSingleton<AppSession>();
         builder.Services.AddSingleton<DemoSeeder>();
         builder.Services.AddSingleton<TrackRecorder>();
+        builder.Services.AddSingleton<MediaStore>();
+        builder.Services.AddSingleton<ClueService>();
 #if ANDROID
         builder.Services.AddSingleton<ILocationTracker, Spoor.App.Droid.AndroidLocationTracker>();
 #elif IOS
@@ -34,6 +36,8 @@ public static class MauiProgram
         builder.Services.AddTransient<AssignmentsPage>();
         builder.Services.AddTransient<AssignmentDetailViewModel>();
         builder.Services.AddTransient<AssignmentDetailPage>();
+        builder.Services.AddTransient<ClueReportViewModel>();
+        builder.Services.AddTransient<ClueReportPage>();
 
 #if DEBUG
         builder.Logging.AddDebug();

@@ -2,6 +2,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Spoor.App.Data;
 using Spoor.App.Services;
+using Spoor.App.Views;
 using Spoor.Core.Domain;
 
 namespace Spoor.App.ViewModels;
@@ -15,16 +16,18 @@ public partial class AssignmentDetailViewModel : ObservableObject, IQueryAttribu
     private readonly EntityStore _store;
     private readonly TrackRecorder _recorder;
     private readonly AppSession _session;
+    private readonly ClueService _clues;
     private readonly IDispatcherTimer _timer;
 
     private Assignment? _assignment;
     private Segment? _segment;
 
-    public AssignmentDetailViewModel(EntityStore store, TrackRecorder recorder, AppSession session)
+    public AssignmentDetailViewModel(EntityStore store, TrackRecorder recorder, AppSession session, ClueService clues)
     {
         _store = store;
         _recorder = recorder;
         _session = session;
+        _clues = clues;
 
         _timer = Application.Current!.Dispatcher.CreateTimer();
         _timer.Interval = TimeSpan.FromSeconds(1);
@@ -37,6 +40,7 @@ public partial class AssignmentDetailViewModel : ObservableObject, IQueryAttribu
         _recorder.StatsChanged -= OnStatsChanged;
         _recorder.StatsChanged += OnStatsChanged;
         Refresh();
+        _ = UpdateCluesAsync();
     }
 
     /// <summary>Door de pagina aangeroepen bij verdwijnen; tracking zelf loopt gewoon door.</summary>
@@ -63,6 +67,8 @@ public partial class AssignmentDetailViewModel : ObservableObject, IQueryAttribu
     [ObservableProperty] private bool isRecording;
     [ObservableProperty] private bool isBusy;
 
+    [ObservableProperty] private string cluesText = "";
+    [ObservableProperty] private bool hasClues;
     [ObservableProperty] private string elapsedText = "00:00";
     [ObservableProperty] private string distanceText = "0 m";
     [ObservableProperty] private string pointsText = "0";
@@ -85,6 +91,17 @@ public partial class AssignmentDetailViewModel : ObservableObject, IQueryAttribu
             await ChangeStatusAsync(AssignmentStatus.Accepted, "Opdracht gezien op toestel");
 
         Refresh();
+        await UpdateCluesAsync();
+    }
+
+    private async Task UpdateCluesAsync()
+    {
+        if (_assignment is null) return;
+        var list = await _clues.ForAssignmentAsync(_assignment);
+        HasClues = list.Count > 0;
+        CluesText = string.Join("\n", list.Select(c =>
+            $"{c.Code} · {c.ObservedAt.ToLocalTime():HH:mm} · {DutchText.Of(c.Type)}" +
+            (string.IsNullOrWhiteSpace(c.Description) ? "" : $" – {c.Description}")));
     }
 
     private void Refresh()
@@ -179,7 +196,9 @@ public partial class AssignmentDetailViewModel : ObservableObject, IQueryAttribu
 
     [RelayCommand]
     private Task ReportClueAsync() =>
-        Shell.Current.DisplayAlertAsync("Waarneming melden", "Dit scherm bouwen we in de volgende stap.", "OK");
+        _assignment is null
+            ? Task.CompletedTask
+            : Shell.Current.GoToAsync($"{nameof(ClueReportPage)}?assignmentId={_assignment.Id}");
 
     // ---------- Hulpfuncties ----------
 

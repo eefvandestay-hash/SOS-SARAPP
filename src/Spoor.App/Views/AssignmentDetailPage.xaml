@@ -34,6 +34,14 @@
                     </VerticalStackLayout>
                 </Border>
 
+                <!-- Waarnemingen bij deze opdracht -->
+                <Border IsVisible="{Binding HasClues}">
+                    <VerticalStackLayout Spacing="6">
+                        <Label Text="Waarnemingen" Style="{StaticResource Caption}" />
+                        <Label Text="{Binding CluesText}" />
+                    </VerticalStackLayout>
+                </Border>
+
                 <!-- Tracking (alleen tijdens opname) -->
                 <Border IsVisible="{Binding IsRecording}" BackgroundColor="{StaticResource Dark}">
                     <VerticalStackLayout Spacing="12">

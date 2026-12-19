@@ -52,6 +52,17 @@ public static class DutchText
         _ => "Onbekend",
     };
 
+    public static string Of(ClueType t) => t switch
+    {
+        ClueType.Person => "Persoon",
+        ClueType.Clothing => "Kleding",
+        ClueType.Object => "Voorwerp",
+        ClueType.Footprint => "Spoor",
+        ClueType.Witness => "Getuige",
+        ClueType.Scent => "Aanslag hond",
+        _ => "Overig",
+    };
+
     public static string Hectares(double squareMeters) => $"{squareMeters / 10_000:0.0} ha";
 
     public static string Distance(double meters) =>

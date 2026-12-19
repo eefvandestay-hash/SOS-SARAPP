@@ -1,0 +1,123 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:vm="clr-namespace:Spoor.App.ViewModels"
+             x:Class="Spoor.App.Views.ClueReportPage"
+             x:DataType="vm:ClueReportViewModel"
+             Title="Waarneming melden">
+
+    <Grid RowDefinitions="*,Auto">
+        <ScrollView>
+            <VerticalStackLayout Padding="12" Spacing="12">
+
+                <!-- Kop -->
+                <Border>
+                    <VerticalStackLayout Spacing="2">
+                        <Label Text="{Binding HeaderText}" Style="{StaticResource Heading}" />
+                        <Label Text="{Binding TimeText}" Style="{StaticResource Caption}" />
+                    </VerticalStackLayout>
+                </Border>
+
+                <!-- Soort -->
+                <Label Text="Wat heb je gevonden?" FontAttributes="Bold" Margin="4,4,0,0" />
+                <FlexLayout BindableLayout.ItemsSource="{Binding TypeOptions}"
+                            Wrap="Wrap" JustifyContent="SpaceBetween">
+                    <BindableLayout.ItemTemplate>
+                        <DataTemplate x:DataType="vm:ClueTypeOption">
+                            <Border FlexLayout.Basis="31%" Margin="0,0,0,8" Padding="8,12"
+                                    BackgroundColor="{Binding Background}">
+                                <Border.GestureRecognizers>
+                                    <TapGestureRecognizer
+                                        Command="{Binding SelectTypeCommand, Source={RelativeSource AncestorType={x:Type vm:ClueReportViewModel}}, x:DataType=vm:ClueReportViewModel}"
+                                        CommandParameter="{Binding .}" />
+                                </Border.GestureRecognizers>
+                                <VerticalStackLayout Spacing="4">
+                                    <Label Text="{Binding Icon}" FontSize="28" HorizontalTextAlignment="Center" />
+                                    <Label Text="{Binding Label}" TextColor="{Binding Foreground}" FontSize="14"
+                                           FontAttributes="Bold" HorizontalTextAlignment="Center" />
+                                </VerticalStackLayout>
+                            </Border>
+                        </DataTemplate>
+                    </BindableLayout.ItemTemplate>
+                </FlexLayout>
+
+                <!-- Vermiste gevonden -->
+                <Border IsVisible="{Binding IsPerson}" BackgroundColor="{StaticResource Danger}">
+                    <Label TextColor="White" FontAttributes="Bold"
+                           Text="Vermiste gevonden? Bel of roep EERST de zoekleider op. Deze melding is alleen voor het verslag." />
+                </Border>
+
+                <!-- Omschrijving -->
+                <Border>
+                    <VerticalStackLayout Spacing="6">
+                        <Label Text="Omschrijving" Style="{StaticResource Caption}" />
+                        <Editor Text="{Binding Description}" HeightRequest="110" AutoSize="Disabled"
+                                Placeholder="Bijv. rode jas, maat M, naast het fietspad bij de slagboom"
+                                PlaceholderColor="{StaticResource Muted}" />
+                    </VerticalStackLayout>
+                </Border>
+
+                <!-- Foto's -->
+                <Border>
+                    <VerticalStackLayout Spacing="10">
+                        <Button Text="📷  Foto maken" Command="{Binding TakePhotoCommand}"
+                                BackgroundColor="{StaticResource Dark}" />
+                        <CollectionView ItemsSource="{Binding Photos}" IsVisible="{Binding HasPhotos}"
+                                        HeightRequest="100" SelectionMode="None">
+                            <CollectionView.ItemsLayout>
+                                <LinearItemsLayout Orientation="Horizontal" ItemSpacing="8" />
+                            </CollectionView.ItemsLayout>
+                            <CollectionView.ItemTemplate>
+                                <DataTemplate x:DataType="vm:PhotoItem">
+                                    <Border Padding="0" StrokeShape="RoundRectangle 8" WidthRequest="96" HeightRequest="96">
+                                        <Border.GestureRecognizers>
+                                            <TapGestureRecognizer
+                                                Command="{Binding RemovePhotoCommand, Source={RelativeSource AncestorType={x:Type vm:ClueReportViewModel}}, x:DataType=vm:ClueReportViewModel}"
+                                                CommandParameter="{Binding .}" />
+                                        </Border.GestureRecognizers>
+                                        <Image Source="{Binding Source}" Aspect="AspectFill" />
+                                    </Border>
+                                </DataTemplate>
+                            </CollectionView.ItemTemplate>
+                        </CollectionView>
+                        <Label Text="Tik op een foto om hem te verwijderen." Style="{StaticResource Caption}"
+                               IsVisible="{Binding HasPhotos}" />
+                    </VerticalStackLayout>
+                </Border>
+
+                <!-- Ter plaatse -->
+                <Border>
+                    <Grid ColumnDefinitions="*,Auto">
+                        <VerticalStackLayout>
+                            <Label Text="Ter plaatse gelaten" FontAttributes="Bold" />
+                            <Label Text="Niet aanraken of meenemen, tenzij de zoekleider dat vraagt."
+                                   Style="{StaticResource Caption}" />
+                        </VerticalStackLayout>
+                        <Switch Grid.Column="1" IsToggled="{Binding LeftInPlace}" OnColor="{StaticResource Primary}"
+                                VerticalOptions="Center" />
+                    </Grid>
+                </Border>
+
+                <!-- Positie -->
+                <Border>
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                        <VerticalStackLayout Spacing="2">
+                            <Label Text="Positie" Style="{StaticResource Caption}" />
+                            <Label Text="{Binding PositionText}" TextColor="{Binding PositionColour}" FontAttributes="Bold" />
+                        </VerticalStackLayout>
+                        <ActivityIndicator Grid.Column="1" IsRunning="{Binding IsLocating}" IsVisible="{Binding IsLocating}"
+                                           Color="{StaticResource Primary}" />
+                        <Button Grid.Column="1" Text="Opnieuw" Command="{Binding LocateCommand}" FontSize="14"
+                                MinimumHeightRequest="40" Padding="12,0" BackgroundColor="{StaticResource Muted}" />
+                    </Grid>
+                </Border>
+
+            </VerticalStackLayout>
+        </ScrollView>
+
+        <VerticalStackLayout Grid.Row="1" Padding="12" BackgroundColor="{StaticResource Surface}">
+            <ActivityIndicator IsRunning="{Binding IsBusy}" IsVisible="{Binding IsBusy}" Color="{StaticResource Primary}" />
+            <Button Text="Waarneming opslaan" Command="{Binding SaveCommand}" BackgroundColor="{StaticResource Success}" />
+        </VerticalStackLayout>
+    </Grid>
+</ContentPage>

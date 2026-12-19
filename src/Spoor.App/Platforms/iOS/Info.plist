@@ -32,6 +32,8 @@
 	<array>
 		<string>location</string>
 	</array>
+	<key>NSCameraUsageDescription</key>
+	<string>SPOOR maakt foto's van waarnemingen tijdens een zoekactie.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>SPOOR legt je zoekroute vast tijdens een opdracht, zodat de zoekleider ziet welk gebied doorzocht is.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
