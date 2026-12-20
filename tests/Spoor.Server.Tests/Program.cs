@@ -32,7 +32,27 @@ _ = Task.Run(async () =>
         string q = c.Request.Url!.Query;
         wmsRequests.Enqueue(q);
         byte[] body;
-        if (q.Contains("REQUEST=GetMap")) { c.Response.ContentType = "image/png"; body = fakePng; }
+        if (c.Request.Url!.AbsolutePath.EndsWith("/airspaces"))
+        {
+            // Nagebootste openAIP: 2 pagina's, verschillende soorten zones.
+            wmsRequests.Enqueue("openaip-key=" + c.Request.Headers["x-openaip-api-key"]);
+            string sq(double lon, double lat) => $"[[[{lon},{lat}],[{lon + 0.1},{lat}],[{lon + 0.1},{lat + 0.1}],[{lon},{lat + 0.1}],[{lon},{lat}]]]";
+            string item(string id, string name, int type, string lower, string geom) =>
+                $"{{\"_id\":\"{id}\",\"name\":\"{name}\",\"type\":{type},\"icaoClass\":3,\"geometry\":{geom},\"lowerLimit\":{lower},\"upperLimit\":{{\"value\":30,\"unit\":6,\"referenceDatum\":2}}}}";
+            const string gnd = "{\"value\":0,\"unit\":1,\"referenceDatum\":0}";
+            bool page2 = q.Contains("page=2");
+            string items = page2
+                ? string.Join(",",
+                    item("p", "EHP-TEST", 3, gnd, $"{{\"type\":\"MultiPolygon\",\"coordinates\":[{sq(5.0, 52.0)},{sq(5.5, 52.0)}]}}"),
+                    item("fir", "AMSTERDAM FIR", 10, gnd, $"{{\"type\":\"Polygon\",\"coordinates\":{sq(3, 50)}}}"))
+                : string.Join(",",
+                    item("ctr", "SCHIPHOL CTR", 4, gnd, $"{{\"type\":\"Polygon\",\"coordinates\":{sq(4.7, 52.3)}}}"),
+                    item("tma", "SCHIPHOL TMA 3", 7, "{\"value\":55,\"unit\":6,\"referenceDatum\":2}", $"{{\"type\":\"Polygon\",\"coordinates\":{sq(4.5, 52.1)}}}"),
+                    item("r", "EHR-TEST", 1, "{\"value\":500,\"unit\":1,\"referenceDatum\":1}", $"{{\"type\":\"Polygon\",\"coordinates\":{sq(6.0, 52.5)}}}"));
+            c.Response.ContentType = "application/json";
+            body = System.Text.Encoding.UTF8.GetBytes($"{{\"totalPages\":2,\"page\":{(page2 ? 2 : 1)},\"items\":[{items}]}}");
+        }
+        else if (q.Contains("REQUEST=GetMap")) { c.Response.ContentType = "image/png"; body = fakePng; }
         else { c.Response.ContentType = "application/json"; body = System.Text.Encoding.UTF8.GetBytes("{\"type\":\"FeatureCollection\",\"features\":[{\"type\":\"Feature\",\"properties\":{\"naam\":\"CTR Schiphol\"}}]}"); }
         await c.Response.OutputStream.WriteAsync(body);
         c.Response.Close();
@@ -55,6 +75,8 @@ psi.Environment["SPOOR_DATA"] = dataDir;
 psi.Environment["SPOOR_ADMIN_PASSWORD"] = adminPassword;
 psi.Environment["SPOOR_PUBLIC_URL"] = "https://spoor.test";
 psi.Environment["SPOOR_DRONE_WMS"] = $"http://127.0.0.1:{wmsPort}/wms";
+psi.Environment["SPOOR_OPENAIP_URL"] = $"http://127.0.0.1:{wmsPort}/api";
+psi.Environment["SPOOR_OPENAIP_KEY"] = "test-sleutel";
 psi.Environment["SPOOR_STORE"] = Environment.GetEnvironmentVariable("SPOOR_TEST_STORE") ?? "memory";
 using var server = external ? Process.GetCurrentProcess() : Process.Start(psi)!;
 var serverLog = new System.Text.StringBuilder();
@@ -139,6 +161,28 @@ try
         Check("zone-informatie bij klik", infoResp.IsSuccessStatusCode && infoJson.Contains("CTR Schiphol"), infoJson);
         Check("  vraagt het punt in het midden op", wmsRequests.Any(q => q.Contains("REQUEST=GetFeatureInfo") && q.Contains("I=50") && q.Contains("QUERY_LAYERS=")));
         Check("zone-informatie vereist inloggen", (await anon.GetAsync("api/dronezones/info?lat=52.31&lon=4.76")).StatusCode == HttpStatusCode.Unauthorized);
+    }
+
+    // ---------- Luchtruim (openAIP) ----------
+    if (!external)
+    {
+        Console.WriteLine("Luchtruim (openAIP)");
+        using var anon2 = NewHttp();
+        var set = await anon2.GetFromJsonAsync<AirspaceSet>("api/airspaces", SpoorJson.Options);
+        var names = set!.Items.Select(i => i.Name).ToList();
+        Check("luchtruim zonder inloggen op te halen", set.Items.Count > 0, string.Join(", ", names));
+        Check("API-sleutel meegestuurd", wmsRequests.Contains("openaip-key=test-sleutel"));
+        Check("beide pagina's opgehaald (CTR en verboden gebied)", names.Contains("SCHIPHOL CTR") && names.Contains("EHP-TEST"), string.Join(", ", names));
+        Check("hoog beginnende TMA en FIR weggelaten", !names.Contains("SCHIPHOL TMA 3") && !names.Contains("AMSTERDAM FIR"));
+        var ctr = set.Items.Single(i => i.Name == "SCHIPHOL CTR");
+        Check("CTR: type, ondergrens GND, bovengrens FL030", ctr.Kind == "ctr" && ctr.Lower == "GND" && ctr.Upper == "FL030" && ctr.IcaoClass == "D", $"{ctr.Kind} {ctr.Lower} {ctr.Upper} {ctr.IcaoClass}");
+        Check("coördinaten als lat/lon (niet omgedraaid)", ctr.Polygons[0][0] == new Spoor.Core.Geo.GeoPosition(52.3, 4.7));
+        Check("MultiPolygon → 2 vlakken", set.Items.Single(i => i.Name == "EHP-TEST").Polygons.Count == 2);
+        var r = set.Items.Single(i => i.Name == "EHR-TEST");
+        Check("beperkt gebied met 500 ft MSL", r.Kind == "restricted" && r.Lower == "500 ft MSL", r.Lower);
+        int calls = wmsRequests.Count(q => q.StartsWith("openaip-key"));
+        await anon2.GetFromJsonAsync<AirspaceSet>("api/airspaces", SpoorJson.Options);
+        Check("tweede keer uit opslag (geen nieuwe openAIP-aanvraag)", wmsRequests.Count(q => q.StartsWith("openaip-key")) == calls);
     }
 
     // ---------- Telefoons aanmelden ----------

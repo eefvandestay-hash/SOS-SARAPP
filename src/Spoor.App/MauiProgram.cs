@@ -47,6 +47,7 @@ public static class MauiProgram
         builder.Services.AddSingleton<MediaStore>();
         builder.Services.AddSingleton<ClueService>();
         builder.Services.AddSingleton<OfflineMapService>();
+        builder.Services.AddSingleton<AirspaceStore>();
         builder.Services.AddSingleton<SyncEngine>();
 #if ANDROID
         builder.Services.AddSingleton<ILocationTracker, Spoor.App.Droid.AndroidLocationTracker>();

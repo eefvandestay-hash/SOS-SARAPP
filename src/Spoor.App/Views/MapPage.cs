@@ -11,6 +11,7 @@ using Spoor.App.Mapping;
 using Spoor.App.Services;
 using Spoor.Core.Domain;
 using Spoor.Core.Geo;
+using Airspace = Spoor.Core.Sync.Airspace;
 using LabelStyle = Mapsui.Styles.LabelStyle;
 using MBrush = Mapsui.Styles.Brush;
 using MColor = Mapsui.Styles.Color;
@@ -43,8 +44,9 @@ public sealed class MapPage : ContentPage, IQueryAttributable
     private readonly TrackRecorder _recorder;
     private readonly AppSession _session;
     private readonly OfflineMapService _offline;
-    private readonly TileStore? _droneStore;
-    private readonly TileLayer? _droneLayer;
+    private readonly AirspaceStore _airspaces;
+    private readonly MemoryLayer _airspaceLayer = new("Luchtruim") { Style = null, Enabled = false };
+    private bool _airspacesShown;
 
     private readonly MapControl _mapControl = new();
     private readonly Mapsui.Map _map = new();
@@ -66,7 +68,8 @@ public sealed class MapPage : ContentPage, IQueryAttributable
     private bool _refreshingTrack;
     private CancellationTokenSource? _downloadCts;
 
-    public MapPage(EntityStore store, TrackPointStore points, TrackRecorder recorder, AppSession session, OfflineMapService offline)
+    public MapPage(EntityStore store, TrackPointStore points, TrackRecorder recorder, AppSession session, OfflineMapService offline,
+        AirspaceStore airspaces)
     {
         _store = store;
         _points = points;
@@ -80,15 +83,9 @@ public sealed class MapPage : ContentPage, IQueryAttributable
         var tiles = new TileLayer(source) { Name = "PDOK" };
         _map.Layers.Add(tiles);
 
-        // Dronezones (LVNL) via de SPOOR-server; alleen als de app met een server verbonden is.
-        _droneStore = session.IsJoined ? offline.Drone(session.ServerUrl) : null;
-        if (_droneStore is not null)
-        {
-            var droneSource = new HttpTileSource(new GlobalSphericalMercator(), _droneStore.UrlTemplate,
-                name: "Dronezones", persistentCache: new FolderTileCache(_droneStore));
-            _droneLayer = new TileLayer(droneSource) { Name = "Dronezones", Opacity = 0.7, Enabled = false };
-            _map.Layers.Add(_droneLayer);
-        }
+        // Luchtruim voor dronepiloten (openAIP via de SPOOR-server), standaard uit.
+        _airspaces = airspaces;
+        _map.Layers.Add(_airspaceLayer);
 
         _map.Layers.Add(_segmentLayer);
         _map.Layers.Add(_trackLayer);
@@ -344,18 +341,61 @@ public sealed class MapPage : ContentPage, IQueryAttributable
     /// Zoom naar de sector. Heeft de kaart nog geen afmeting (net geopend), dan gebeurt het
     /// zodra de kaart op het scherm staat.
     /// </summary>
-    private void ToggleDroneZones()
+    private async void ToggleDroneZones()
     {
-        if (_droneLayer is null)
+        if (_airspacesShown)
         {
-            ShowStatus("Dronezones zijn alleen beschikbaar als je bent aangemeld bij een server.");
+            _airspacesShown = false;
+            _airspaceLayer.Enabled = false;
+            _airspaceLayer.DataHasChanged();
+            ShowStatus("Luchtruim uit.");
             return;
         }
-        _droneLayer.Enabled = !_droneLayer.Enabled;
-        _droneLayer.DataHasChanged();
-        ShowStatus(_droneLayer.Enabled
-            ? "Dronezones (LVNL) aan. Alleen ter info: tijdelijke beperkingen staan er niet in. Check altijd GoDrone vóór de vlucht."
-            : "Dronezones uit.");
+
+        var set = await _airspaces.GetAsync();
+        if (set is null || set.Items.Count == 0)
+        {
+            ShowStatus(_session.IsJoined
+                ? "Luchtruim niet beschikbaar (geen verbinding, of geen openAIP-sleutel op de server)."
+                : "Luchtruim is alleen beschikbaar als je bent aangemeld bij een server.");
+            return;
+        }
+
+        _airspaceLayer.Features = set.Items.SelectMany(AirspaceFeatures).ToList();
+        _airspaceLayer.Enabled = true;
+        _airspaceLayer.DataHasChanged();
+        _airspacesShown = true;
+        ShowStatus($"Luchtruim aan ({set.Items.Count} zones, {set.FetchedAt.ToLocalTime():dd-MM}). Alleen ter info: natuurgebieden en NOTAMs staan er niet in. Check altijd GoDrone vóór de vlucht.");
+    }
+
+    private static IEnumerable<IFeature> AirspaceFeatures(Airspace a)
+    {
+        var colour = a.Kind switch
+        {
+            "prohibited" => new MColor(213, 0, 0),
+            "restricted" => new MColor(255, 109, 0),
+            "danger" => new MColor(255, 214, 0),
+            "ctr" => new MColor(41, 98, 255),
+            "atz" => new MColor(170, 0, 255),
+            _ => new MColor(96, 125, 139),
+        };
+        foreach (var ring in a.Polygons.Where(r => r.Count >= 3))
+        {
+            var coords = ring.Append(ring[0]).Select(p => ToMercator(p.Latitude, p.Longitude)).ToArray();
+            var f = new GeometryFeature(new NtsPolygon(new NtsLinearRing(coords)));
+            f.Styles.Add(new VectorStyle
+            {
+                Fill = new MBrush(new MColor(colour.R, colour.G, colour.B, 30)),
+                Outline = new MPen(colour, 2),
+            });
+            f.Styles.Add(new LabelStyle
+            {
+                Text = $"{a.Name} ({a.Lower})",
+                ForeColor = White,
+                BackColor = new MBrush(new MColor(colour.R, colour.G, colour.B, 200)),
+            });
+            yield return f;
+        }
     }
 
     private void ZoomToArea()
@@ -396,7 +436,8 @@ public sealed class MapPage : ContentPage, IQueryAttributable
 
         // Achtergrondkaart en (met server) dronezones samen opslaan.
         var stores = new List<TileStore> { _offline.Brt };
-        if (_droneStore is not null) stores.Add(_droneStore);
+        // Luchtruim ook meteen bewaren (klein bestand).
+        _ = _airspaces.GetAsync(preferFresh: true);
 
         int missing = stores.Sum(st => st.CountMissing(area));
         if (missing == 0)
@@ -412,7 +453,7 @@ public sealed class MapPage : ContentPage, IQueryAttributable
         }
 
         double estimateMb = missing * 0.02;
-        string what = _droneStore is null ? "kaarttegels" : "kaarttegels (kaart en dronezones)";
+        string what = "kaarttegels";
         bool ok = await DisplayAlertAsync("Kaart offline opslaan?",
             $"Het zoekgebied plus 500 m rand: {missing} {what}, ongeveer {estimateMb:0} MB. Liefst via wifi.",
             "Opslaan", "Annuleren");

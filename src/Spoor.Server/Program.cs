@@ -33,6 +33,7 @@ builder.Services.AddSingleton<OperationService>();
 builder.Services.AddSingleton<AttachmentService>();
 builder.Services.AddSingleton<PublicUrlService>();
 builder.Services.AddSingleton<DroneZoneService>();
+builder.Services.AddSingleton<OpenAipService>();
 builder.Services.AddHttpClient();
 
 builder.Services.ConfigureHttpJsonOptions(o =>
@@ -155,6 +156,18 @@ app.MapGet("/api/dronezones/info", async (double lat, double lon, DroneZoneServi
         : Results.Content(json, "application/json");
 }).AddEndpointFilter(field);
 
+// ---------- Luchtruim (openAIP) ----------
+
+// Openbaar (open data met bronvermelding), zodat ook de app het offline kan bewaren.
+app.MapGet("/api/airspaces", async (OpenAipService airspaces, HttpContext ctx) =>
+{
+    var set = await airspaces.GetAsync(ctx.RequestAborted);
+    if (set is null)
+        return Results.Problem("Luchtruim niet beschikbaar. Zet een openAIP-API-sleutel in data/openaip-key.txt op de server.", statusCode: 503);
+    ctx.Response.Headers.CacheControl = "public, max-age=3600";
+    return Results.Ok(set);
+});
+
 // ---------- Commandopost (dashboard) ----------
 
 app.MapGet("/api/server-info", async (PublicUrlService publicUrl) =>
@@ -194,6 +207,9 @@ namespace Spoor.Server
         /// <summary>WMS met dronezones (standaard PDOK/LVNL) en de lagen daarvan.</summary>
         public string? DroneWmsUrl { get; init; }
         public string? DroneWmsLayers { get; init; }
+        /// <summary>openAIP: API-sleutel (of bestand data/openaip-key.txt) en eventueel een ander API-adres.</summary>
+        public string? OpenAipKey { get; init; }
+        public string? OpenAipUrl { get; init; }
 
         public static ServerOptions FromEnvironment(IConfiguration config)
         {
@@ -222,6 +238,8 @@ namespace Spoor.Server
                 CloudflaredMetrics = config["SPOOR_CLOUDFLARED_METRICS"],
                 DroneWmsUrl = config["SPOOR_DRONE_WMS"],
                 DroneWmsLayers = config["SPOOR_DRONE_LAYERS"],
+                OpenAipKey = config["SPOOR_OPENAIP_KEY"],
+                OpenAipUrl = config["SPOOR_OPENAIP_URL"],
             };
         }
     }

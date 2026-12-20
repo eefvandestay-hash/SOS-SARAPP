@@ -245,25 +245,47 @@ function logout() {
 $("#logout").addEventListener("click", logout);
 
 // ---------- Kaart ----------
-let map, layers, droneLayer;
+let map, layers, airspaceLayer, airspacesLoaded = false;
 
-// Klik op de kaart met de dronezone-laag aan: welke zones liggen hier?
-async function showDroneInfo(e) {
-  if (!map.hasLayer(droneLayer) || (typeof drawing !== "undefined" && drawing)) return;
-  const popup = L.popup({ maxWidth: 340 }).setLatLng(e.latlng).setContent("Dronezones opvragen…").openOn(map);
-  const warn = `<div class="muted" style="margin-top:6px">Ter informatie. Tijdelijke beperkingen (NOTAM) staan hier niet in: check altijd GoDrone vóór de vlucht.</div>`;
+// Kleur per soort zone (zelfde indeling als op luchtvaartkaarten).
+const AIRSPACE_STYLE = {
+  prohibited: { color: "#d50000", label: "Verboden" },
+  restricted: { color: "#ff6d00", label: "Beperkt" },
+  danger:     { color: "#ffd600", label: "Gevaarlijk" },
+  ctr:        { color: "#2962ff", label: "CTR" },
+  atz:        { color: "#aa00ff", label: "ATZ" },
+  other:      { color: "#607d8b", label: "Overig" },
+};
+
+async function loadAirspaces() {
+  if (airspacesLoaded) return;
   try {
-    const data = await api(`api/dronezones/info?lat=${e.latlng.lat.toFixed(6)}&lon=${e.latlng.lng.toFixed(6)}`);
-    const features = data?.features ?? [];
-    const rows = features.map(f => {
-      const props = Object.entries(f.properties ?? {}).filter(([, v]) => v !== null && v !== "" && typeof v !== "object");
-      return `<div class="item">${props.map(([k, v]) => `<div><span class="muted">${esc(k)}:</span> ${esc(v)}</div>`).join("") || "Zone zonder omschrijving"}</div>`;
-    }).join("");
-    popup.setContent(`<b>Dronezones op deze plek</b>${rows || "<div>Geen zone gevonden in de LVNL-data.</div>"}${warn}`);
+    const res = await fetch("api/airspaces");
+    if (!res.ok) throw new Error(res.status === 503 ? "geen openAIP-sleutel op de server (zie data\\openaip-key.txt)" : `${res.status}`);
+    const set = await res.json();
+    airspaceLayer.clearLayers();
+    // Grote zones eerst, zodat kleine (klikbaar) erbovenop liggen.
+    const sorted = [...set.items].sort((a, b) => (b.polygons[0]?.length ?? 0) - (a.polygons[0]?.length ?? 0));
+    for (const a of sorted) {
+      const st = AIRSPACE_STYLE[a.kind] ?? AIRSPACE_STYLE.other;
+      for (const ring of a.polygons) {
+        L.polygon(ring.map(p => [p.latitude, p.longitude]), {
+          bubblingMouseEvents: false, color: st.color, weight: 2, fillColor: st.color, fillOpacity: 0.12, dashArray: a.kind === "ctr" ? "6 4" : null,
+        }).bindPopup(`<b>${esc(a.name)}</b><br>${esc(a.type)}${a.icaoClass ? " · klasse " + esc(a.icaoClass) : ""}<br>
+          Van <b>${esc(a.lower)}</b> tot ${esc(a.upper)}
+          <div class="muted" style="margin-top:6px">Ter informatie. Natuurgebieden en tijdelijke beperkingen (NOTAM) staan hier niet in: check altijd GoDrone vóór de vlucht.</div>
+          <div class="muted">${esc(set.attribution)} · ${new Date(set.fetchedAt).toLocaleDateString("nl-NL")}</div>`)
+          .addTo(airspaceLayer);
+      }
+    }
+    airspacesLoaded = true;
+    $("#status").textContent = `Luchtruim: ${set.items.length} zones geladen`;
   } catch (err) {
-    popup.setContent(`Zone-informatie niet beschikbaar (${esc(err.message)}).${warn}`);
+    $("#status").textContent = `Luchtruim niet beschikbaar: ${err.message}`;
+    alert(`Luchtruim niet beschikbaar: ${err.message}`);
   }
 }
+
 function initMap() {
   map = L.map("map", { zoomControl: true }).setView([52.15, 5.4], 8);
   const brt = L.tileLayer("https://service.pdok.nl/brt/achtergrondkaart/wmts/v2_0/standaard/EPSG:3857/{z}/{x}/{y}.png",
@@ -277,14 +299,13 @@ function initMap() {
     people: L.layerGroup().addTo(map),
     places: L.layerGroup().addTo(map),
   };
-  // Dronezones van LVNL (via de SPOOR-server, die ze bij PDOK ophaalt en bewaart).
-  droneLayer = L.tileLayer("tiles/drone/{z}/{x}/{y}.png",
-    { minZoom: 6, maxNativeZoom: 18, maxZoom: 20, opacity: 0.75, attribution: "Dronezones © LVNL / PDOK" });
+  // Luchtruim voor dronepiloten (openAIP, via de SPOOR-server).
+  airspaceLayer = L.layerGroup();
   L.control.layers({ "Topografisch": brt, "Luchtfoto": foto }, {
     "Sectoren": layers.segments, "Tracks": layers.tracks, "Waarnemingen": layers.clues, "Zoekers": layers.people,
-    "Dronezones (LVNL)": droneLayer,
+    "Luchtruim (drones)": airspaceLayer,
   }, { collapsed: true }).addTo(map);
-  map.on("click", showDroneInfo);
+  map.on("overlayadd", (e) => { if (e.layer === airspaceLayer) loadAirspaces(); });
   L.control.scale({ imperial: false }).addTo(map);
 }
 

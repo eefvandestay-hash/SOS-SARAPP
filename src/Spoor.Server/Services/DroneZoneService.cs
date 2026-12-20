@@ -10,7 +10,8 @@ namespace Spoor.Server.Services;
 /// </summary>
 public sealed class DroneZoneService(ServerOptions options, IHttpClientFactory httpFactory, ILogger<DroneZoneService> logger)
 {
-    public const string DefaultWmsUrl = "https://service.pdok.nl/lvnl/drone-no-flyzones/wms/v1_0";
+    // De PDOK-dienst "drone-no-flyzones" bestaat niet meer (404); alleen actief als SPOOR_DRONE_WMS is ingesteld.
+    public const string? DefaultWmsUrl = null;
     public const string DefaultLayers = "luchtvaartgebieden,landingsite";
     public const int MinZoom = 6;
     public const int MaxZoom = 18;
@@ -18,7 +19,7 @@ public sealed class DroneZoneService(ServerOptions options, IHttpClientFactory h
     private const double OriginShift = 20037508.342789244; // halve omtrek in EPSG:3857
     private static readonly TimeSpan CacheLifetime = TimeSpan.FromDays(7);
 
-    private string WmsUrl => string.IsNullOrWhiteSpace(options.DroneWmsUrl) ? DefaultWmsUrl : options.DroneWmsUrl.TrimEnd('?', '/');
+    private string? WmsUrl => string.IsNullOrWhiteSpace(options.DroneWmsUrl) ? DefaultWmsUrl : options.DroneWmsUrl.TrimEnd('?', '/');
     private string Layers => string.IsNullOrWhiteSpace(options.DroneWmsLayers) ? DefaultLayers : options.DroneWmsLayers;
     private string CacheRoot => Path.Combine(options.DataDirectory, "tiles", "drone");
 
@@ -42,6 +43,7 @@ public sealed class DroneZoneService(ServerOptions options, IHttpClientFactory h
     /// <summary>Tegel ophalen (uit opslag of bij PDOK). Null als niets beschikbaar is.</summary>
     public async Task<byte[]?> GetTileAsync(int z, int x, int y, CancellationToken ct)
     {
+        if (WmsUrl is not { } wms) return null;
         if (z is < MinZoom or > MaxZoom || x < 0 || y < 0 || x >= 1 << z || y >= 1 << z) return null;
 
         string path = Path.Combine(CacheRoot, z.ToString(), x.ToString(), y + ".png");
@@ -53,7 +55,7 @@ public sealed class DroneZoneService(ServerOptions options, IHttpClientFactory h
         {
             using var http = httpFactory.CreateClient();
             http.Timeout = TimeSpan.FromSeconds(15);
-            using var response = await http.GetAsync(GetMapUrl(WmsUrl, Layers, z, x, y), ct);
+            using var response = await http.GetAsync(GetMapUrl(wms, Layers, z, x, y), ct);
             response.EnsureSuccessStatusCode();
             if (response.Content.Headers.ContentType?.MediaType?.StartsWith("image/") != true)
                 throw new InvalidOperationException($"Geen afbeelding van WMS ({response.Content.Headers.ContentType?.MediaType})");
@@ -66,7 +68,7 @@ public sealed class DroneZoneService(ServerOptions options, IHttpClientFactory h
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            logger.LogDebug(ex, "Dronezone-tegel {Z}/{X}/{Y} niet op te halen", z, x, y);
+            logger.LogWarning("Dronezone-tegel {Z}/{X}/{Y} niet op te halen bij {Wms}: {Message}", z, x, y, wms, ex.Message);
             // Liever een verouderde tegel dan niets (bijv. PDOK even onbereikbaar).
             return info.Exists ? await File.ReadAllBytesAsync(path, ct) : null;
         }
@@ -77,6 +79,7 @@ public sealed class DroneZoneService(ServerOptions options, IHttpClientFactory h
     /// </summary>
     public async Task<string?> GetInfoAsync(double latitude, double longitude, CancellationToken ct)
     {
+        if (WmsUrl is null) return null;
         // Klein kader (101×101 px van ~2,4 m) rond het punt, punt in het midden.
         double mx = longitude * OriginShift / 180.0;
         double my = Math.Log(Math.Tan((90 + latitude) * Math.PI / 360.0)) / (Math.PI / 180.0) * OriginShift / 180.0;

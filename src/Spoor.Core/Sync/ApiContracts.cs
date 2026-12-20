@@ -77,3 +77,25 @@ public sealed record OperationOverview(
     IReadOnlyList<TrackOverview> Tracks,
     IReadOnlyList<LogEntry> Log,
     DateTimeOffset ServerTime);
+
+/// <summary>Luchtruimzone (uit openAIP), vereenvoudigd voor dashboard en app.</summary>
+/// <param name="Type">Leesbaar type, bijv. "CTR", "Beperkt gebied (R)".</param>
+/// <param name="Kind">Categorie voor de kleur: ctr, restricted, prohibited, danger, atz, other.</param>
+/// <param name="Lower">Ondergrens als tekst, bijv. "GND" of "1500 ft MSL".</param>
+/// <param name="Polygons">Buitenringen in WGS84.</param>
+public sealed record Airspace(
+    string Id,
+    string Name,
+    string Type,
+    string Kind,
+    string? IcaoClass,
+    string Lower,
+    string Upper,
+    double? LowerMeters,
+    IReadOnlyList<IReadOnlyList<Spoor.Core.Geo.GeoPosition>> Polygons);
+
+public sealed record AirspaceSet(
+    DateTimeOffset FetchedAt,
+    string Source,
+    string Attribution,
+    IReadOnlyList<Airspace> Items);

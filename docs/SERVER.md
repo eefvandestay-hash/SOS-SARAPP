@@ -14,10 +14,10 @@ Eén programma (Docker-container) voor:
 | `SPOOR_STORE` | `sqlite` of `memory` (alleen voor testen) | `sqlite` |
 | `SPOOR_PUBLIC_URL` | Vast adres voor telefoons (voor de QR-code), bijv. `https://spoor.sosdroneteam.nl` | automatisch |
 | `SPOOR_CLOUDFLARED_METRICS` | Testopstelling: metrics-adres van cloudflared om het tunneladres op te vragen | — |
-| `SPOOR_DRONE_WMS` | WMS met dronezones | PDOK/LVNL `drone-no-flyzones` |
-| `SPOOR_DRONE_LAYERS` | Lagen uit die WMS | `luchtvaartgebieden,landingsite` |
+| `SPOOR_OPENAIP_KEY` | API-sleutel van openaip.net (of zet hem in `/data/openaip-key.txt`) | — |
+| `SPOOR_DRONE_WMS` | Optioneel: WMS met dronezones (de PDOK-dienst `drone-no-flyzones` bestaat niet meer) | uit |
 
-**Dronezones:** de server haalt ze bij PDOK op (LVNL-data), bewaart tegels 7 dagen en geeft ze door aan dashboard en app (`/tiles/drone/{z}/{x}/{y}.png`). Tijdelijke beperkingen en NOTAMs zitten er niet in: GoDrone blijft leidend.
+**Luchtruim:** de server haalt het Nederlandse luchtruim één keer per dag bij openAIP op (licentie CC BY-NC 4.0, bronvermelding verplicht), houdt de zones die voor drones ertoe doen (CTR, ATZ, verboden/beperkt/gevaarlijk gebied en laag beginnend luchtruim) en geeft ze via `/api/airspaces` aan dashboard en app. Natuurgebieden en tijdelijke beperkingen (NOTAM) zitten er niet in: GoDrone blijft leidend.
 
 Alles staat in de map `/data`: `spoor.db` (SQLite) en `attachments/`. **Maak daar dagelijks een back-up van.**
 

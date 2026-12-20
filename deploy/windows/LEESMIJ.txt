@@ -12,6 +12,13 @@ SPOOR-server - testen op je eigen pc
    https://abc-def-ghi.trycloudflare.com
    Dat vul je in de app in als serveradres.
 
+Luchtruim voor dronepiloten (openAIP)
+- Maak een gratis account op www.openaip.net en maak onder je profiel een API-sleutel aan.
+- Zet die sleutel (alleen de sleutel, op een eigen regel) in het bestand
+  data\openaip-key.txt en herstart start-spoor.bat.
+- Daarna staat in dashboard en app de laag "Luchtruim (drones)" met CTR's,
+  verboden, beperkte en gevaarlijke gebieden. Alleen ter info: check altijd GoDrone.
+
 Goed om te weten
 - De pc moet aan blijven en internet hebben zolang je test.
 - Het tunneladres verandert bij elke herstart: zoekers moeten dan het
