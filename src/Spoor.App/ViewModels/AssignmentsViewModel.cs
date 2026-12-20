@@ -28,11 +28,18 @@ public partial class AssignmentsViewModel : ObservableObject
     private readonly TrackRecorder recorder;
     private readonly LocalDatabase database;
     private readonly SyncEngine sync;
+    private readonly DeepLinkService deepLinks;
     private bool _navigatingToJoin;
 
     public AssignmentsViewModel(EntityStore store, AppSession session, DemoSeeder seeder, TrackRecorder recorder,
-        LocalDatabase database, SyncEngine sync)
+        LocalDatabase database, SyncEngine sync, DeepLinkService deepLinks)
     {
+        this.deepLinks = deepLinks;
+        // QR-code gescand terwijl de app al open is: naar het aanmeldscherm (dat vult alles in).
+        deepLinks.JoinLinkReceived += async (_, _) =>
+        {
+            if (Shell.Current?.CurrentPage is not JoinPage) await GoToJoinAsync();
+        };
         this.store = store;
         this.session = session;
         this.seeder = seeder;
@@ -62,7 +69,7 @@ public partial class AssignmentsViewModel : ObservableObject
         try
         {
             await session.LoadAsync();
-            if (!session.IsJoined && !session.DemoMode)
+            if (deepLinks.HasPending || (!session.IsJoined && !session.DemoMode))
             {
                 await GoToJoinAsync();
                 return;

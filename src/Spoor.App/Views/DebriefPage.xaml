@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:vm="clr-namespace:Spoor.App.ViewModels"
+             x:Class="Spoor.App.Views.DebriefPage"
+             x:DataType="vm:DebriefViewModel"
+             Title="Debriefing">
+
+    <Grid RowDefinitions="*,Auto">
+        <ScrollView>
+            <VerticalStackLayout Padding="12" Spacing="12">
+
+                <Border>
+                    <VerticalStackLayout Spacing="10">
+                        <Label Text="{Binding HeaderText}" Style="{StaticResource Heading}" />
+                        <Grid ColumnDefinitions="*,*,*">
+                            <VerticalStackLayout>
+                                <Label Text="{Binding DurationText}" Style="{StaticResource BigValue}" FontSize="22" />
+                                <Label Text="duur" Style="{StaticResource Caption}" HorizontalTextAlignment="Center" />
+                            </VerticalStackLayout>
+                            <VerticalStackLayout Grid.Column="1">
+                                <Label Text="{Binding DistanceText}" Style="{StaticResource BigValue}" FontSize="22" />
+                                <Label Text="jouw afstand" Style="{StaticResource Caption}" HorizontalTextAlignment="Center" />
+                            </VerticalStackLayout>
+                            <VerticalStackLayout Grid.Column="2">
+                                <Label Text="{Binding CluesText}" Style="{StaticResource BigValue}" FontSize="22" />
+                                <Label Text="waarnemingen" Style="{StaticResource Caption}" HorizontalTextAlignment="Center" />
+                            </VerticalStackLayout>
+                        </Grid>
+                    </VerticalStackLayout>
+                </Border>
+
+                <Border>
+                    <VerticalStackLayout Spacing="6">
+                        <Label Text="Hoeveel van de sector is echt doorzocht?" FontAttributes="Bold" />
+                        <Label Text="{Binding CoverageText}" FontSize="34" FontAttributes="Bold"
+                               TextColor="{StaticResource Primary}" HorizontalTextAlignment="Center" />
+                        <Slider Minimum="0" Maximum="100" Value="{Binding Coverage}"
+                                MinimumTrackColor="{StaticResource Primary}" ThumbColor="{StaticResource Primary}" />
+                        <Label Text="{Binding CoverageHint}" Style="{StaticResource Caption}" HorizontalTextAlignment="Center" />
+                    </VerticalStackLayout>
+                </Border>
+
+                <Border>
+                    <VerticalStackLayout Spacing="6">
+                        <Label Text="Obstakels" Style="{StaticResource Caption}" />
+                        <Editor Text="{Binding Obstacles}" HeightRequest="80" AutoSize="Disabled"
+                                Placeholder="Bijv. dichte braam aan de oostkant, sloot niet over te steken"
+                                PlaceholderColor="{StaticResource Muted}" />
+                    </VerticalStackLayout>
+                </Border>
+
+                <Border>
+                    <VerticalStackLayout Spacing="6">
+                        <Label Text="Bijzonderheden voor de zoekleider" Style="{StaticResource Caption}" />
+                        <Editor Text="{Binding Notes}" HeightRequest="110" AutoSize="Disabled"
+                                Placeholder="Wat moet de commandopost weten? Bijv. getuige gesproken, plek die nog met een hond moet"
+                                PlaceholderColor="{StaticResource Muted}" />
+                    </VerticalStackLayout>
+                </Border>
+
+            </VerticalStackLayout>
+        </ScrollView>
+
+        <VerticalStackLayout Grid.Row="1" Padding="12" Spacing="10" BackgroundColor="{StaticResource Surface}">
+            <ActivityIndicator IsRunning="{Binding IsBusy}" IsVisible="{Binding IsBusy}" Color="{StaticResource Primary}" />
+            <Button Text="Debriefing opslaan" Command="{Binding SaveCommand}" BackgroundColor="{StaticResource Success}" />
+            <Button Text="Later invullen" Command="{Binding LaterCommand}" BackgroundColor="{StaticResource Muted}" FontSize="15" />
+        </VerticalStackLayout>
+    </Grid>
+</ContentPage>

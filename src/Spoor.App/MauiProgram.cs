@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Logging;
+using Microsoft.Maui.LifecycleEvents;
 using SkiaSharp.Views.Maui.Controls.Hosting;
 using Spoor.App.Data;
 using Spoor.App.Services;
@@ -13,6 +14,24 @@ public static class MauiProgram
     {
         var builder = MauiApp.CreateBuilder();
         builder.UseMauiApp<App>().UseSkiaSharp(); // SkiaSharp is nodig voor de kaart (Mapsui)
+
+        // Aanmeldlinks uit de QR-code (spoor://join?server=…&code=…)
+        builder.ConfigureLifecycleEvents(events =>
+        {
+#if ANDROID
+            events.AddAndroid(android => android
+                .OnCreate((activity, _) => DeepLinkService.Instance.Handle(activity.Intent?.DataString))
+                .OnNewIntent((_, intent) => DeepLinkService.Instance.Handle(intent?.DataString)));
+#elif IOS
+            events.AddiOS(ios => ios
+                .OpenUrl((_, url, _) =>
+                {
+                    DeepLinkService.Instance.Handle(url?.AbsoluteString);
+                    return true;
+                }));
+#endif
+        });
+        builder.Services.AddSingleton(DeepLinkService.Instance);
 
         // Opslag
         builder.Services.AddSingleton(_ =>
@@ -45,6 +64,8 @@ public static class MauiProgram
         builder.Services.AddTransient<MapPage>();
         builder.Services.AddTransient<JoinViewModel>();
         builder.Services.AddTransient<JoinPage>();
+        builder.Services.AddTransient<DebriefViewModel>();
+        builder.Services.AddTransient<DebriefPage>();
 
 #if DEBUG
         builder.Logging.AddDebug();

@@ -39,8 +39,16 @@ public partial class AssignmentDetailViewModel : ObservableObject, IQueryAttribu
     {
         _recorder.StatsChanged -= OnStatsChanged;
         _recorder.StatsChanged += OnStatsChanged;
+        // Terug van debriefing/waarneming: opnieuw inlezen (kan intussen gewijzigd of gesynchroniseerd zijn).
+        if (_assignmentId is { } id) _ = ReloadAsync(id);
+        else Refresh();
+    }
+
+    private async Task ReloadAsync(Guid id)
+    {
+        _assignment = await _store.GetAsync<Assignment>(id) ?? _assignment;
         Refresh();
-        _ = UpdateCluesAsync();
+        await UpdateCluesAsync();
     }
 
     /// <summary>Door de pagina aangeroepen bij verdwijnen; tracking zelf loopt gewoon door.</summary>
@@ -65,6 +73,10 @@ public partial class AssignmentDetailViewModel : ObservableObject, IQueryAttribu
     [ObservableProperty] private bool canResume;
     [ObservableProperty] private bool canComplete;
     [ObservableProperty] private bool canReopen;
+    [ObservableProperty] private bool canDebrief;
+    [ObservableProperty] private string debriefButtonText = "Debriefing invullen";
+    [ObservableProperty] private string debriefText = "";
+    [ObservableProperty] private bool hasDebrief;
     [ObservableProperty] private bool isRecording;
     [ObservableProperty] private bool isBusy;
 
@@ -82,8 +94,11 @@ public partial class AssignmentDetailViewModel : ObservableObject, IQueryAttribu
             _ = LoadAsync(id);
     }
 
+    private Guid? _assignmentId;
+
     private async Task LoadAsync(Guid id)
     {
+        _assignmentId = id;
         _assignment = await _store.GetAsync<Assignment>(id);
         if (_assignment is null) return;
         _segment = await _store.GetAsync<Segment>(_assignment.SegmentId);
@@ -131,6 +146,15 @@ public partial class AssignmentDetailViewModel : ObservableObject, IQueryAttribu
         CanResume = a.Status == AssignmentStatus.InProgress && !_recorder.IsRecording;
         CanComplete = a.Status == AssignmentStatus.InProgress;
         CanReopen = a.Status == AssignmentStatus.Completed;
+        CanDebrief = a.Status == AssignmentStatus.Completed;
+        HasDebrief = a.ReportedCoveragePercent is not null || a.DebriefNotes is not null || a.Obstacles is not null;
+        DebriefButtonText = HasDebrief ? "Debriefing aanpassen" : "Debriefing invullen";
+        DebriefText = string.Join("\n", new[]
+        {
+            a.ReportedCoveragePercent is { } c ? $"Dekking: {c:0}%" : null,
+            a.Obstacles is { } o ? $"Obstakels: {o}" : null,
+            a.DebriefNotes is { } n ? $"Bijzonderheden: {n}" : null,
+        }.Where(x => x is not null));
 
         if (recordingThis) _timer.Start(); else _timer.Stop();
         UpdateTrackingDisplay(_recorder.Stats);
@@ -194,7 +218,15 @@ public partial class AssignmentDetailViewModel : ObservableObject, IQueryAttribu
         {
             IsBusy = false;
         }
+        // Direct door naar de debriefing, nu alles nog vers is.
+        await OpenDebriefAsync();
     }
+
+    [RelayCommand]
+    private Task OpenDebriefAsync() =>
+        _assignment is null
+            ? Task.CompletedTask
+            : Shell.Current.GoToAsync($"{nameof(DebriefPage)}?assignmentId={_assignment.Id}");
 
     [RelayCommand]
     private Task OpenMapAsync() =>

@@ -27,6 +27,19 @@
 	<key>XSAppIconAssets</key>
 	<string>Assets.xcassets/appicon.appiconset</string>
 
+	<!-- Aanmeldlink vanaf de QR-pagina: spoor://join?server=…&code=… -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>nl.sosdroneteam.spoor</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>spoor</string>
+			</array>
+		</dict>
+	</array>
+
 	<!-- Achtergrondlocatie: track loopt door met scherm uit -->
 	<key>UIBackgroundModes</key>
 	<array>

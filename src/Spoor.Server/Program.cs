@@ -31,6 +31,8 @@ builder.Services.AddSingleton<TokenService>();
 builder.Services.AddSingleton<SyncService>();
 builder.Services.AddSingleton<OperationService>();
 builder.Services.AddSingleton<AttachmentService>();
+builder.Services.AddSingleton<PublicUrlService>();
+builder.Services.AddHttpClient();
 
 builder.Services.ConfigureHttpJsonOptions(o =>
 {
@@ -122,7 +124,21 @@ app.MapGet("/api/attachments/{id:guid}", async (Guid id, HttpContext ctx, Attach
     return file is { } f ? Results.File(f.Path, f.ContentType) : Results.NotFound();
 }).AddEndpointFilter(field);
 
+// ---------- Aanmelden via QR-code ----------
+
+// Pagina achter de QR-code. Het serveradres komt uit het verzoek zelf (zo klopt het ook achter een tunnel/proxy).
+app.MapGet("/j/{code}", async (string code, HttpRequest req, PublicUrlService publicUrl) =>
+{
+    string digits = new(code.Where(char.IsDigit).ToArray());
+    if (digits.Length != 6) return Results.NotFound();
+    string server = await publicUrl.GetAsync() ?? $"{req.Scheme}://{req.Host}{req.PathBase}";
+    return Results.Content(JoinPage.Render(server, digits), "text/html; charset=utf-8");
+});
+
 // ---------- Commandopost (dashboard) ----------
+
+app.MapGet("/api/server-info", async (PublicUrlService publicUrl) =>
+    Results.Ok(new { publicUrl = await publicUrl.GetAsync(), version = ServerOptions.Version })).AddEndpointFilter(admin);
 
 app.MapGet("/api/operations", async (OperationService ops) => Results.Ok(await ops.ListAsync())).AddEndpointFilter(admin);
 
@@ -151,6 +167,10 @@ namespace Spoor.Server
         public required string AdminPassword { get; init; }
         public bool GeneratedAdminPassword { get; init; }
         public bool UseMemoryStore { get; init; }
+        /// <summary>Vast publiek adres (bijv. https://spoor.sosdroneteam.nl) voor de QR-code.</summary>
+        public string? PublicUrl { get; init; }
+        /// <summary>Metrics-adres van cloudflared (testopstelling met tunnel), om het tunneladres op te vragen.</summary>
+        public string? CloudflaredMetrics { get; init; }
 
         public static ServerOptions FromEnvironment(IConfiguration config)
         {
@@ -175,6 +195,8 @@ namespace Spoor.Server
                 AdminPassword = password!,
                 GeneratedAdminPassword = generated,
                 UseMemoryStore = string.Equals(config["SPOOR_STORE"], "memory", StringComparison.OrdinalIgnoreCase),
+                PublicUrl = config["SPOOR_PUBLIC_URL"],
+                CloudflaredMetrics = config["SPOOR_CLOUDFLARED_METRICS"],
             };
         }
     }

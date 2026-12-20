@@ -19,6 +19,18 @@
                        Style="{StaticResource Caption}" />
             </VerticalStackLayout>
 
+            <Border BackgroundColor="{StaticResource Dark}">
+                <VerticalStackLayout Spacing="4">
+                    <Label Text="📷  Snelst: scan de QR-code" TextColor="White" FontAttributes="Bold" />
+                    <Label Text="Open de camera van je telefoon, richt op de QR-code op het scherm van de zoekleider en tik op de link. De app vult alles zelf in."
+                           TextColor="#C8CCD2" FontSize="14" />
+                </VerticalStackLayout>
+            </Border>
+
+            <Border IsVisible="{Binding HasInfo}" BackgroundColor="#E8F5E9">
+                <Label Text="{Binding InfoText}" TextColor="{StaticResource Success}" FontAttributes="Bold" />
+            </Border>
+
             <Border>
                 <VerticalStackLayout Spacing="6">
                     <Label Text="Aanmeldcode (6 cijfers)" Style="{StaticResource Caption}" />

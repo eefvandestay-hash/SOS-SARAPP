@@ -11,8 +11,12 @@ public partial class JoinViewModel(
     AppSession session,
     SyncEngine sync,
     LocalDatabase database,
-    EntityStore store) : ObservableObject
+    EntityStore store,
+    DeepLinkService deepLinks) : ObservableObject
 {
+    [ObservableProperty] private string infoText = "";
+    [ObservableProperty] private bool hasInfo;
+
     [ObservableProperty] private string serverUrl = "";
     [ObservableProperty] private string code = "";
     [ObservableProperty] private string displayName = "";
@@ -28,6 +32,20 @@ public partial class JoinViewModel(
         Callsign = session.Callsign;
         Code = "";
         ShowError("");
+        InfoText = "";
+        HasInfo = false;
+        _ = ApplyPendingLinkAsync();
+    }
+
+    /// <summary>QR-code gescand: serveradres en code invullen, en direct aanmelden als de naam al bekend is.</summary>
+    public async Task ApplyPendingLinkAsync()
+    {
+        if (deepLinks.Take() is not { } link) return;
+        ServerUrl = link.ServerUrl;
+        Code = link.Code;
+        InfoText = "Gegevens uit de QR-code ingevuld.";
+        HasInfo = true;
+        if (!string.IsNullOrWhiteSpace(DisplayName)) await JoinAsync();
     }
 
     [RelayCommand]

@@ -70,6 +70,23 @@
   #lightbox { position: fixed; inset: 0; background: rgba(0,0,0,.85); display: grid; place-items: center; z-index: 5000; cursor: zoom-out; }
   #lightbox img { max-width: 92vw; max-height: 92vh; }
   #status { font-size: 12px; color: var(--muted); }
+
+  /* Plannen */
+  button.small { padding: 4px 10px; font-size: 12px; border-radius: 6px; }
+  button.danger { background: var(--red); }
+  .actions { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
+  .tab-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+  select { font: inherit; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--dark); color: var(--text); }
+  dialog { background: var(--dark2); color: var(--text); border: 1px solid var(--line); border-radius: 12px; padding: 20px; width: 420px; max-width: 95vw; }
+  dialog::backdrop { background: rgba(0,0,0,.55); }
+  dialog form { display: grid; gap: 10px; }
+  dialog label { display: grid; gap: 4px; color: var(--muted); font-size: 12px; }
+  dialog textarea { font: inherit; min-height: 70px; padding: 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--dark); color: var(--text); }
+  dialog input[type=number], dialog input[type=color] { font: inherit; padding: 7px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--dark); color: var(--text); width: 100%; }
+  dialog .buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
+  .draw-bar { background: var(--dark2); color: var(--text); padding: 8px 10px; border-radius: 8px; display: flex; gap: 8px; align-items: center; box-shadow: 0 2px 10px rgba(0,0,0,.4); }
+  .map-tool { background: var(--orange); color: #fff; font-weight: 700; }
+  .leaflet-popup-content .actions button { padding: 4px 8px; font-size: 12px; }
 </style>
 </head>
 <body>
@@ -117,7 +134,14 @@
           <button class="secondary" id="rotate" title="Oude code werkt daarna niet meer">Nieuwe code</button>
         </div>
       </div>
-      <div id="qr"></div>
+      <div id="qr" title="Zoekers scannen dit met de camera van hun telefoon"></div>
+      <div style="grid-column: 1 / -1">
+        <div class="muted">Serveradres voor telefoons</div>
+        <div class="row">
+          <input type="text" id="publicUrl" placeholder="https://…trycloudflare.com" style="padding:6px 8px">
+        </div>
+        <div class="muted" id="publicUrlHint" style="font-size:12px"></div>
+      </div>
     </div>
     <nav class="tabs">
       <button data-tab="tAssignments" class="active">Opdrachten</button>
@@ -135,9 +159,11 @@
 </div>
 
 <div id="lightbox" class="hidden"><img alt=""></div>
+<dialog id="dlg"><form method="dialog" id="dlgForm"></form></dialog>
 
 <script src="lib/leaflet/leaflet.js"></script>
 <script src="lib/qrcode/qrcode.js"></script>
+<script src="planning.js" defer></script>
 <script>
 "use strict";
 // ---------------------------------------------------------------------------
@@ -155,8 +181,28 @@ const NL = {
   colour: { Draft: "#6b7280", Issued: "#f57c00", Accepted: "#1e88e5", InProgress: "#2e7d32", Completed: "#6b7280", Debriefed: "#6b7280", Cancelled: "#c62828" },
   clue: { Person: "Persoon", Clothing: "Kleding", Object: "Voorwerp", Footprint: "Spoor", Witness: "Getuige", Scent: "Aanslag hond", Other: "Overig" },
   clueStatus: { New: "Nieuw", Acknowledged: "Gezien", Relevant: "Relevant", NotRelevant: "Niet relevant", Confirmed: "Bevestigd" },
+  terrain: { Unknown: "Onbekend", OpenField: "Open veld", Heath: "Heide", Forest: "Bos", DenseUndergrowth: "Dichte begroeiing", Dunes: "Duinen", Water: "Water/oevers", Urban: "Bebouwd", Mixed: "Gemengd" },
   method: { Hasty: "Snelle zoekactie", LineSearch: "Linie", Grid: "Raster", Perimeter: "Afzetting", Attraction: "Roepen", Drone: "Drone", K9: "Speurhond", Other: "Overig" },
 };
+
+// Oppervlakte in ha (lokale vlakke benadering, zoals GeoMath in de app).
+function areaHa(ring) {
+  if (!ring || ring.length < 3) return 0;
+  const lat0 = ring.reduce((s, p) => s + p.latitude, 0) / ring.length, R = 6371008.8, k = Math.PI / 180;
+  let sum = 0;
+  for (let i = 0; i < ring.length; i++) {
+    const p = ring[i], q = ring[(i + 1) % ring.length];
+    const x1 = p.longitude * k * Math.cos(lat0 * k) * R, y1 = p.latitude * k * R;
+    const x2 = q.longitude * k * Math.cos(lat0 * k) * R, y2 = q.latitude * k * R;
+    sum += x1 * y2 - x2 * y1;
+  }
+  return Math.abs(sum) / 2 / 10000;
+}
+
+// Niet verversen terwijl er een dialoog open is of iemand in het paneel een keuzelijst gebruikt.
+function uiBusy() {
+  return document.querySelector("dialog[open]") !== null || (document.activeElement && document.activeElement.closest && document.activeElement.closest("#panel select"));
+}
 
 let token = sessionStorage.getItem("spoor.token");
 let currentOp = null;
@@ -272,14 +318,11 @@ function render() {
   const o = overview;
   $("#opTitle").textContent = `${o.operation.code} · ${o.operation.name}`;
 
-  // Aanmeldcode + QR (spoor://join?server=…&code=… voor scannen in de app)
+  // Aanmeldcode + QR. De QR bevat https://server/j/123456: elke camera opent dat, de pagina opent de app.
   $("#joinbox").classList.remove("hidden");
   const code = o.joinCode || "";
   $("#joincode").textContent = code.replace(/(\d{3})(\d{3})/, "$1 $2");
-  const qr = qrcode(0, "M");
-  qr.addData(`spoor://join?server=${encodeURIComponent(location.origin + location.pathname.replace(/\/$/, ""))}&code=${code}`);
-  qr.make();
-  $("#qr").innerHTML = qr.createSvgTag({ cellSize: 3, margin: 2 });
+  renderQr(code);
 
   const members = Object.fromEntries(o.members.map(m => [m.id, m]));
   const teams = Object.fromEntries(o.teams.map(t => [t.id, t]));
@@ -298,7 +341,12 @@ function render() {
     const active = o.assignments.some(a => a.segmentId === s.id && a.status === "InProgress");
     L.polygon(ll, { color: active ? "#2e7d32" : "#f57c00", weight: active ? 4 : 2, fillOpacity: 0.12 })
       .bindTooltip(esc(s.code), { permanent: true, direction: "center", className: "seg-label" + (active ? "" : " grey") })
-      .bindPopup(`<b>Sector ${esc(s.code)}</b><br>POA ${(s.probabilityOfArea * 100).toFixed(0)}% · cum. POD ${(s.cumulativePod * 100).toFixed(0)}%`)
+      .bindPopup(`<b>Sector ${esc(s.code)}</b>${s.name ? " · " + esc(s.name) : ""}<br>
+        ${NL.terrain[s.terrain] ?? s.terrain} · ${(areaHa(s.boundary)).toFixed(1)} ha · prioriteit ${s.priority}<br>
+        POA ${(s.probabilityOfArea * 100).toFixed(0)}% · cum. POD ${(s.cumulativePod * 100).toFixed(0)}%
+        <div class="actions"><button data-act="assign" data-id="${s.id}">Opdracht geven</button>
+        <button class="secondary" data-act="edit-segment" data-id="${s.id}">Bewerken</button>
+        <button class="danger" data-act="delete-segment" data-id="${s.id}">Verwijderen</button></div>`)
       .addTo(layers.segments);
   }
 
@@ -342,27 +390,41 @@ function render() {
 
   if (!fitted && bounds.length) { map.fitBounds(bounds, { padding: [40, 40], maxZoom: 16 }); fitted = true; }
 
-  // ---- Panelen ----
-  $("#tAssignments").innerHTML = o.assignments.length ? o.assignments
-    .sort((a, b) => a.code.localeCompare(b.code))
+  // ---- Panelen (niet verversen terwijl de zoekleider iets invult) ----
+  if (uiBusy()) return;
+  $("#tAssignments").innerHTML = `<div class="tab-head"><span class="muted">${o.assignments.length} opdrachten</span>
+      <button class="small" data-act="assign">+ Opdracht</button></div>` + (o.assignments.length ? [...o.assignments]
+    .sort((a, b) => a.code.localeCompare(b.code, "nl", { numeric: true }))
     .map(a => `<div class="item">
         <div class="head"><span>${esc(a.code)} · sector ${esc(segments[a.segmentId]?.code ?? "?")}</span>
         <span class="pill" style="background:${NL.colour[a.status]}">${NL.status[a.status] ?? a.status}</span></div>
         <div class="muted">${esc(teams[a.teamId]?.callsign ?? "?")} · ${NL.method[a.method] ?? a.method} · ${a.plannedSpacingMeters} m
         ${a.reportedCoveragePercent != null ? ` · dekking ${a.reportedCoveragePercent}%` : ""}</div>
-      </div>`).join("") : `<div class="muted">Nog geen opdrachten. Sectoren en opdrachten maken komt in de volgende stap.</div>`;
+        ${a.instructions ? `<div>${esc(a.instructions)}</div>` : ""}
+        ${a.obstacles ? `<div><span class="muted">Obstakels:</span> ${esc(a.obstacles)}</div>` : ""}
+        ${a.debriefNotes ? `<div><span class="muted">Debriefing team:</span> ${esc(a.debriefNotes)}</div>` : ""}
+        <div class="actions">
+          ${["Draft", "Issued", "Accepted", "InProgress"].includes(a.status) ? `<button class="small secondary" data-act="edit-assignment" data-id="${a.id}">Bewerken</button>` : ""}
+          ${["Draft", "Issued", "Accepted", "InProgress"].includes(a.status) ? `<button class="small danger" data-act="cancel-assignment" data-id="${a.id}">Intrekken</button>` : ""}
+          ${a.status === "Completed" ? `<button class="small" data-act="debrief-assignment" data-id="${a.id}">Debriefing verwerkt</button>` : ""}
+        </div>
+      </div>`).join("") : `<div class="muted">Nog geen opdrachten. Teken eerst een sector op de kaart (knop linksboven) en geef dan een opdracht.</div>`);
 
-  $("#tTeams").innerHTML = o.teams.map(t => {
+  const teamOptions = (sel) => `<option value="">(geen team)</option>` + o.teams.map(t => `<option value="${t.id}" ${t.id === sel ? "selected" : ""}>${esc(t.callsign)}</option>`).join("");
+  const memberRow = (m) => {
+    const p = o.positions.find(x => x.memberId === m.id);
+    return `<div class="row" style="justify-content:space-between; margin:4px 0">
+      <span>${esc(m.displayName)}${m.callsign ? ` (${esc(m.callsign)})` : ""} <span class="muted">${p ? "· " + ago(p.timestamp) : "· nog geen positie"}</span></span>
+      <select data-act="move-member" data-id="${m.id}">${teamOptions(memberTeam[m.id])}</select></div>`;
+  };
+  $("#tTeams").innerHTML = `<div class="tab-head"><span class="muted">${o.members.length} zoekers</span>
+      <button class="small" data-act="new-team">+ Team</button></div>` + o.teams.map(t => {
     const ids = o.memberships.filter(m => m.teamId === t.id && !m.leftAt).map(m => m.memberId);
-    const rows = ids.map(id => {
-      const m = members[id];
-      const p = o.positions.find(x => x.memberId === id);
-      return `<div>${esc(m?.displayName)}${m?.callsign ? ` (${esc(m.callsign)})` : ""} <span class="muted">${p ? "· gezien " + ago(p.timestamp) + " geleden" : "· nog geen positie"}</span></div>`;
-    }).join("") || `<div class="muted">Geen leden</div>`;
+    const rows = ids.map(id => members[id]).filter(Boolean).map(memberRow).join("") || `<div class="muted">Geen leden</div>`;
     return `<div class="item"><div class="head"><span style="color:${esc(t.colourHex)}">●</span><span style="flex:1">${esc(t.callsign)}</span></div>${rows}</div>`;
   }).join("") + (() => {
     const loose = o.members.filter(m => !memberTeam[m.id]);
-    return loose.length ? `<div class="item"><div class="head">Zonder team</div>${loose.map(m => `<div>${esc(m.displayName)}</div>`).join("")}</div>` : "";
+    return loose.length ? `<div class="item"><div class="head">Zonder team</div>${loose.map(memberRow).join("")}</div>` : "";
   })() || `<div class="muted">Nog geen teams.</div>`;
 
   $("#tClues").innerHTML = o.clues.length ? [...o.clues]
@@ -375,11 +437,45 @@ function render() {
     : `<div class="muted">Logboek is leeg.</div>`;
 }
 
+// ---------- Serveradres voor telefoons (QR) ----------
+// Bron: de server (vast adres of automatisch het tunneladres), anders het adres van deze pagina,
+// anders wat de zoekleider zelf invult. Op "localhost" kan een telefoon nooit komen.
+let serverPublicUrl = null;
+const isLocal = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+async function loadServerInfo() {
+  try { serverPublicUrl = (await api("api/server-info")).publicUrl; } catch { serverPublicUrl = null; }
+}
+function phoneServerUrl() {
+  const typed = $("#publicUrl").value.trim().replace(/\/$/, "");
+  if (typed) return typed;
+  if (serverPublicUrl) return serverPublicUrl;
+  return isLocal ? null : location.origin + location.pathname.replace(/\/(index\.html)?$/, "");
+}
+function renderQr(code) {
+  const input = $("#publicUrl");
+  if (document.activeElement !== input && !input.dataset.touched) input.value = serverPublicUrl || (isLocal ? "" : phoneServerUrl() || "");
+  const url = phoneServerUrl();
+  if (!url || !code) {
+    $("#qr").innerHTML = "";
+    $("#publicUrlHint").textContent = "Vul het tunneladres in (https://…trycloudflare.com uit het zwarte venster) om de QR-code te maken.";
+    return;
+  }
+  $("#publicUrlHint").textContent = serverPublicUrl && !input.dataset.touched ? "Automatisch ingevuld." : "";
+  const qr = qrcode(0, "M");
+  qr.addData(`${url}/j/${code}`);
+  qr.make();
+  $("#qr").innerHTML = qr.createSvgTag({ cellSize: 3, margin: 2 });
+}
+$("#publicUrl").addEventListener("input", (e) => {
+  e.target.dataset.touched = e.target.value.trim() ? "1" : "";
+  renderQr(overview?.joinCode);
+});
+
 function clueHtml(c, members, photos) {
   const who = members[c.reportedByMemberId];
   const thumbs = photos.map(a => `<img src="${esc(a.remoteUri)}?access_token=${encodeURIComponent(token)}" alt="foto" data-full>`).join("");
   return `<div class="head"><span>${esc(c.code)} · ${NL.clue[c.type] ?? c.type}</span>
-      <span class="pill" style="background:${c.type === "Person" ? "#c62828" : "#6b7280"}">${NL.clueStatus[c.status] ?? c.status}</span></div>
+      <select data-act="clue-status" data-id="${c.id}">${Object.entries(NL.clueStatus).map(([k, v]) => `<option value="${k}" ${k === c.status ? "selected" : ""}>${v}</option>`).join("")}</select></div>
     <div>${esc(c.description)}</div>
     <div class="muted">${time(c.observedAt)} · ${esc(who?.displayName ?? "?")} · ${c.leftInPlace ? "ter plaatse gelaten" : "meegenomen"}</div>
     ${thumbs ? `<div class="thumbs">${thumbs}</div>` : ""}`;
@@ -402,6 +498,8 @@ async function start() {
   $("#login").classList.add("hidden");
   $("#app").classList.remove("hidden");
   if (!map) initMap();
+  await loadServerInfo();
+  setInterval(loadServerInfo, 30000);
   setTimeout(() => map.invalidateSize(), 50);
   await loadOps();
   clearInterval(pollTimer);

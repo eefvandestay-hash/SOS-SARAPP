@@ -38,6 +38,14 @@
                     </VerticalStackLayout>
                 </Border>
 
+                <!-- Debriefing -->
+                <Border IsVisible="{Binding HasDebrief}">
+                    <VerticalStackLayout Spacing="6">
+                        <Label Text="Debriefing" Style="{StaticResource Caption}" />
+                        <Label Text="{Binding DebriefText}" />
+                    </VerticalStackLayout>
+                </Border>
+
                 <!-- Waarnemingen bij deze opdracht -->
                 <Border IsVisible="{Binding HasClues}">
                     <VerticalStackLayout Spacing="6">
@@ -89,6 +97,7 @@
                     BackgroundColor="{StaticResource Dark}" />
             <Button Text="Opdracht afronden" Command="{Binding CompleteCommand}" IsVisible="{Binding CanComplete}"
                     BackgroundColor="{StaticResource Success}" />
+            <Button Text="{Binding DebriefButtonText}" Command="{Binding OpenDebriefCommand}" IsVisible="{Binding CanDebrief}" />
             <Button Text="Opdracht heropenen" Command="{Binding ReopenCommand}" IsVisible="{Binding CanReopen}"
                     BackgroundColor="{StaticResource Muted}" />
         </VerticalStackLayout>
