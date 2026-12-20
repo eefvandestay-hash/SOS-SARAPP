@@ -69,6 +69,21 @@ public static class ConflictResolver
         };
     }
 
+    private static readonly System.Reflection.MethodInfo GenericResolve =
+        typeof(ConflictResolver).GetMethods().Single(m => m.Name == nameof(Resolve) && m.IsGenericMethodDefinition);
+
+    /// <summary>Zelfde als <see cref="Resolve{T}"/>, voor als het type pas tijdens het draaien bekend is (server).</summary>
+    public static (Resolution Resolution, Entity Result, string? Reason) Resolve(
+        Type entityType, Entity? server, Entity incoming, int baseRevision, bool incomingIsSearchManager)
+    {
+        var result = GenericResolve.MakeGenericMethod(entityType)
+            .Invoke(null, [server, incoming, baseRevision, incomingIsSearchManager])!;
+        var t = result.GetType();
+        return ((Resolution)t.GetProperty(nameof(ResolutionResult<Entity>.Resolution))!.GetValue(result)!,
+                (Entity)t.GetProperty(nameof(ResolutionResult<Entity>.Result))!.GetValue(result)!,
+                (string?)t.GetProperty(nameof(ResolutionResult<Entity>.Reason))!.GetValue(result));
+    }
+
     private static ResolutionResult<T> LastWriterWins<T>(T server, T incoming) where T : Entity
     {
         if (incoming.UpdatedAt > server.UpdatedAt)

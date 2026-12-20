@@ -22,6 +22,8 @@ public sealed class LocalDatabase(string path)
         await db.DeleteAllAsync<OutboxRow>();
         await db.DeleteAllAsync<TrackPointRow>();
         await db.DeleteAllAsync<TrackUploadRow>();
+        await db.DeleteAllAsync<UploadRow>();
+        await db.DeleteAllAsync<SyncStateRow>();
     }
 
     public async Task<SQLiteAsyncConnection> GetAsync()
@@ -36,6 +38,7 @@ public sealed class LocalDatabase(string path)
                 // WAL: schrijven (GPS-punten) blokkeert lezen (schermen) niet, en is robuuster bij crashes.
                 await _connection.EnableWriteAheadLoggingAsync();
                 await _connection.CreateTablesAsync<EntityRow, OutboxRow, TrackPointRow, TrackUploadRow>();
+                await _connection.CreateTablesAsync<UploadRow, SyncStateRow>();
                 _initialized = true;
             }
         }

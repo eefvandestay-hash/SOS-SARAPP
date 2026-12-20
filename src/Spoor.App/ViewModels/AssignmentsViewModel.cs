@@ -20,13 +20,30 @@ public sealed class AssignmentItem
     public bool IsRecording { get; init; }
 }
 
-public partial class AssignmentsViewModel(
-    EntityStore store,
-    AppSession session,
-    DemoSeeder seeder,
-    TrackRecorder recorder,
-    LocalDatabase database) : ObservableObject
+public partial class AssignmentsViewModel : ObservableObject
 {
+    private readonly EntityStore store;
+    private readonly AppSession session;
+    private readonly DemoSeeder seeder;
+    private readonly TrackRecorder recorder;
+    private readonly LocalDatabase database;
+    private readonly SyncEngine sync;
+    private bool _navigatingToJoin;
+
+    public AssignmentsViewModel(EntityStore store, AppSession session, DemoSeeder seeder, TrackRecorder recorder,
+        LocalDatabase database, SyncEngine sync)
+    {
+        this.store = store;
+        this.session = session;
+        this.seeder = seeder;
+        this.recorder = recorder;
+        this.database = database;
+        this.sync = sync;
+
+        sync.StatusChanged += (_, s) => MainThread.BeginInvokeOnMainThread(() => ShowStatus(s));
+        sync.DataPulled += (_, _) => MainThread.BeginInvokeOnMainThread(async () => await ReloadListAsync());
+    }
+
     public ObservableCollection<AssignmentItem> Items { get; } = [];
 
     [ObservableProperty]
@@ -44,11 +61,35 @@ public partial class AssignmentsViewModel(
     {
         try
         {
-            await seeder.EnsureSeededAsync();
+            await session.LoadAsync();
+            if (!session.IsJoined && !session.DemoMode)
+            {
+                await GoToJoinAsync();
+                return;
+            }
 
+            if (session.DemoMode) await seeder.EnsureSeededAsync();
+            else
+            {
+                sync.Start();
+                _ = sync.SyncNowAsync();
+            }
+
+            await ReloadListAsync();
+        }
+        finally
+        {
+            IsRefreshing = false;
+        }
+    }
+
+    private async Task ReloadListAsync()
+    {
+        {
             if (session.ActiveOperationId is not { } opId) return;
             var operation = await store.GetAsync<Operation>(opId);
-            Title = operation is null ? "Mijn opdrachten" : $"{operation.Code} · {operation.Name}";
+            Title = operation is not null ? $"{operation.Code} · {operation.Name}"
+                  : !string.IsNullOrEmpty(session.OperationTitle) ? session.OperationTitle : "Mijn opdrachten";
 
             // Teams waar ik nu in zit
             var myTeams = (await store.ListAsync<TeamMembership>(opId))
@@ -86,21 +127,73 @@ public partial class AssignmentsViewModel(
                 });
             }
 
-            int pending = await store.CountPendingAsync();
-            // Er is nog geen server gekoppeld: alles blijft veilig op de telefoon tot de sync er is.
-            PendingSyncText = pending == 0
-                ? "Niets te versturen"
-                : $"{pending} wijziging(en) veilig op de telefoon bewaard · versturen volgt zodra de server er is";
+            if (session.DemoMode)
+            {
+                int pending = await store.CountPendingAsync();
+                PendingSyncText = $"Demo zonder server · {pending} wijziging(en) blijven op deze telefoon";
+            }
+            else ShowStatus(sync.Status);
+        }
+    }
+
+    private void ShowStatus(SyncStatus s)
+    {
+        if (session.DemoMode) return;
+        string pending = s.Pending > 0 ? $" · {s.Pending} wachtend" : "";
+        string last = s.LastSuccessAt is { } t ? $" {t.ToLocalTime():HH:mm}" : "";
+        PendingSyncText = s.State switch
+        {
+            SyncState.Syncing => "Synchroniseren…",
+            SyncState.Idle => $"✓ Gesynchroniseerd{last}{pending}",
+            SyncState.Offline => $"Offline: alles blijft bewaard{pending}",
+            SyncState.NeedsRejoin => "Opnieuw aanmelden nodig (menu ⋮ → Afmelden)",
+            SyncState.Error => $"Sync-fout, wordt opnieuw geprobeerd{pending}",
+            _ => "",
+        };
+    }
+
+    private async Task GoToJoinAsync()
+    {
+        if (_navigatingToJoin) return;
+        _navigatingToJoin = true;
+        try
+        {
+            // Wachten tot Shell klaar is (bij het opstarten van de app).
+            await Task.Yield();
+            await Shell.Current.GoToAsync(nameof(JoinPage));
         }
         finally
         {
-            IsRefreshing = false;
+            _navigatingToJoin = false;
         }
+    }
+
+    [RelayCommand]
+    private async Task SignOutAsync()
+    {
+        int pending = await store.CountPendingAsync();
+        string warning = pending > 0 && !session.DemoMode
+            ? $"Let op: {pending} wijzigingen zijn nog niet verstuurd. Die worden verstuurd als je je opnieuw aanmeldt bij dezelfde actie."
+            : "Je kunt je daarna aanmelden bij een andere actie.";
+        if (!await Shell.Current.DisplayAlertAsync("Afmelden?", warning, "Afmelden", "Annuleren")) return;
+
+        if (recorder.IsRecording) await recorder.StopAsync();
+        sync.Stop();
+        await session.SignOutAsync();
+        Items.Clear();
+        await GoToJoinAsync();
     }
 
     [RelayCommand]
     private async Task ResetDemoAsync()
     {
+        if (!session.DemoMode)
+        {
+            await Shell.Current.DisplayAlertAsync("Alleen in de demo",
+                "Je bent aangemeld bij een echte actie. Gebruik Afmelden om te stoppen.", "OK");
+            return;
+        }
+
         bool ok = await Shell.Current.DisplayAlertAsync(
             "Demo opnieuw beginnen?",
             "Alle opdrachten, tracks, waarnemingen en foto's op deze telefoon worden gewist en de oefenactie begint opnieuw.",
@@ -111,6 +204,7 @@ public partial class AssignmentsViewModel(
         await database.ResetAsync();
         try { Directory.Delete(MediaStore.Root, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         session.ActiveOperationId = null;
+        Preferences.Default.Remove("spoor.demo_operation_id");
         await LoadAsync();
     }
 

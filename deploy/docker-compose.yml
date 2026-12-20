@@ -1,0 +1,29 @@
+# SPOOR-server op een eigen VPS (Ubuntu + Docker), met automatisch HTTPS via Caddy.
+# 1. Zet een DNS-record (A) van je domein naar het IP-adres van de server, bijv. spoor.sosdroneteam.nl
+# 2. Pas SPOOR_DOMAIN en SPOOR_ADMIN_PASSWORD aan in een bestand .env naast dit bestand:
+#      SPOOR_DOMAIN=spoor.sosdroneteam.nl
+#      SPOOR_ADMIN_PASSWORD=een-lang-sterk-wachtwoord
+#      SPOOR_IMAGE=ghcr.io/eefvandestay-hash/sos-sarapp/spoor-server:latest
+# 3. docker compose up -d
+services:
+  spoor:
+    image: ${SPOOR_IMAGE}
+    restart: unless-stopped
+    environment:
+      SPOOR_ADMIN_PASSWORD: ${SPOOR_ADMIN_PASSWORD}
+    volumes:
+      - spoor-data:/data
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    command: caddy reverse-proxy --from ${SPOOR_DOMAIN} --to spoor:8080
+    volumes:
+      - caddy-data:/data
+
+volumes:
+  spoor-data:
+  caddy-data:

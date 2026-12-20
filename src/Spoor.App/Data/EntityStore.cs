@@ -9,6 +9,9 @@ namespace Spoor.App.Data;
 /// </summary>
 public sealed class EntityStore(LocalDatabase database)
 {
+    /// <summary>Na elke lokale wijziging: de sync kan dan snel versturen.</summary>
+    public event EventHandler? LocalChange;
+
     public async Task<T?> GetAsync<T>(Guid id) where T : Entity
     {
         var db = await database.GetAsync();
@@ -89,6 +92,7 @@ public sealed class EntityStore(LocalDatabase database)
                 });
             }
         });
+        LocalChange?.Invoke(this, EventArgs.Empty);
     }
 
     /// <summary>

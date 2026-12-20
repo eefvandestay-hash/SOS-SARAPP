@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:vm="clr-namespace:Spoor.App.ViewModels"
+             x:Class="Spoor.App.Views.JoinPage"
+             x:DataType="vm:JoinViewModel"
+             Title="Aanmelden">
+
+    <Shell.BackButtonBehavior>
+        <BackButtonBehavior IsVisible="False" IsEnabled="False" />
+    </Shell.BackButtonBehavior>
+
+    <ScrollView>
+        <VerticalStackLayout Padding="16" Spacing="14">
+
+            <VerticalStackLayout Spacing="4" Margin="0,8,0,4">
+                <Label Text="SPOOR" FontSize="32" FontAttributes="Bold" TextColor="{StaticResource Primary}" />
+                <Label Text="Meld je aan bij de zoekactie met de code van de zoekleider."
+                       Style="{StaticResource Caption}" />
+            </VerticalStackLayout>
+
+            <Border>
+                <VerticalStackLayout Spacing="6">
+                    <Label Text="Aanmeldcode (6 cijfers)" Style="{StaticResource Caption}" />
+                    <Entry Text="{Binding Code}" Keyboard="Numeric" MaxLength="7" FontSize="28"
+                           HorizontalTextAlignment="Center" Placeholder="123456" />
+                </VerticalStackLayout>
+            </Border>
+
+            <Border>
+                <VerticalStackLayout Spacing="6">
+                    <Label Text="Je naam" Style="{StaticResource Caption}" />
+                    <Entry Text="{Binding DisplayName}" Placeholder="Voor- en achternaam" />
+                    <Label Text="Roepnaam (optioneel)" Style="{StaticResource Caption}" Margin="0,6,0,0" />
+                    <Entry Text="{Binding Callsign}" Placeholder="bijv. Bravo-2" />
+                </VerticalStackLayout>
+            </Border>
+
+            <Border>
+                <VerticalStackLayout Spacing="6">
+                    <Label Text="Serveradres" Style="{StaticResource Caption}" />
+                    <Entry Text="{Binding ServerUrl}" Keyboard="Url" Placeholder="https://…" />
+                    <Label Text="Hoef je meestal maar één keer in te vullen." Style="{StaticResource Caption}" />
+                </VerticalStackLayout>
+            </Border>
+
+            <Border IsVisible="{Binding HasError}" BackgroundColor="#FDECEA">
+                <Label Text="{Binding ErrorText}" TextColor="{StaticResource Danger}" />
+            </Border>
+
+            <ActivityIndicator IsRunning="{Binding IsBusy}" IsVisible="{Binding IsBusy}" Color="{StaticResource Primary}" />
+            <Button Text="Aanmelden" Command="{Binding JoinCommand}" />
+
+            <Button Text="Oefenen zonder server (demo)" Command="{Binding DemoCommand}"
+                    BackgroundColor="{StaticResource Muted}" FontSize="15" Margin="0,12,0,0" />
+        </VerticalStackLayout>
+    </ScrollView>
+</ContentPage>

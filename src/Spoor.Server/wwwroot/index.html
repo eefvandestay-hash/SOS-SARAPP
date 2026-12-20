@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SPOOR · Commandopost</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="lib/leaflet/leaflet.css">
+<style>
+  :root {
+    --dark: #1b1f24; --dark2: #262b33; --line: #39404a; --text: #e8eaed; --muted: #9aa1ab;
+    --orange: #f57c00; --green: #2e7d32; --red: #c62828; --blue: #1e88e5; --card: #2c323b;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--text); background: var(--dark); }
+  button { font: inherit; cursor: pointer; border: 0; border-radius: 8px; padding: 8px 14px; background: var(--orange); color: #fff; font-weight: 600; }
+  button.secondary { background: var(--card); color: var(--text); border: 1px solid var(--line); }
+  input[type=text], input[type=password] { font: inherit; width: 100%; padding: 9px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--dark); color: var(--text); }
+  h1, h2, h3 { margin: 0; }
+  .muted { color: var(--muted); }
+  .hidden { display: none !important; }
+
+  /* Inloggen */
+  #login { display: grid; place-items: center; height: 100%; }
+  #login form { width: 340px; background: var(--dark2); padding: 28px; border-radius: 14px; display: grid; gap: 14px; }
+  #login h1 { color: var(--orange); font-size: 30px; letter-spacing: 1px; }
+  .error { color: #ff8a80; min-height: 1.2em; }
+
+  /* Hoofdscherm */
+  #app { display: grid; grid-template-columns: 260px 1fr 380px; grid-template-rows: 56px 1fr; height: 100%; }
+  header { grid-column: 1 / -1; display: flex; align-items: center; gap: 16px; padding: 0 16px; background: #111418; border-bottom: 1px solid var(--line); }
+  header .logo { color: var(--orange); font-weight: 800; font-size: 20px; letter-spacing: 1px; }
+  header .title { font-weight: 600; font-size: 16px; }
+  header .spacer { flex: 1; }
+  #sidebar { background: var(--dark2); border-right: 1px solid var(--line); overflow: auto; padding: 12px; display: grid; gap: 12px; align-content: start; }
+  #map { height: 100%; }
+  #panel { background: var(--dark2); border-left: 1px solid var(--line); display: grid; grid-template-rows: auto auto 1fr; min-height: 0; }
+
+  .card { background: var(--card); border-radius: 10px; padding: 12px; }
+  .op { padding: 10px; border-radius: 8px; cursor: pointer; border: 1px solid transparent; }
+  .op:hover { background: var(--card); }
+  .op.active { border-color: var(--orange); background: var(--card); }
+  .op .code { color: var(--muted); font-size: 12px; }
+  .row { display: flex; gap: 8px; align-items: center; }
+  label.check { display: flex; gap: 6px; align-items: center; color: var(--muted); }
+
+  #joinbox { display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: center; padding: 12px; border-bottom: 1px solid var(--line); }
+  #joincode { font-size: 34px; font-weight: 800; letter-spacing: 6px; font-variant-numeric: tabular-nums; }
+  #qr { background: #fff; padding: 4px; border-radius: 6px; line-height: 0; }
+  #qr svg { width: 96px; height: 96px; }
+
+  .tabs { display: flex; border-bottom: 1px solid var(--line); }
+  .tabs button { flex: 1; background: none; border-radius: 0; color: var(--muted); padding: 10px 4px; border-bottom: 2px solid transparent; }
+  .tabs button.active { color: var(--text); border-bottom-color: var(--orange); }
+  .tab { overflow: auto; padding: 10px 12px; min-height: 0; }
+  .item { padding: 9px 0; border-bottom: 1px solid var(--line); }
+  .item:last-child { border-bottom: 0; }
+  .item .head { display: flex; justify-content: space-between; gap: 8px; font-weight: 600; }
+  .pill { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 20px; color: #fff; white-space: nowrap; }
+  .thumbs { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
+  .thumbs img { width: 72px; height: 72px; object-fit: cover; border-radius: 6px; cursor: zoom-in; }
+  .log-time { color: var(--muted); font-variant-numeric: tabular-nums; margin-right: 6px; }
+
+  .leaflet-container { background: #dfe3e8; font: inherit; }
+  .seg-label { background: var(--orange); color: #fff; font-weight: 800; border: 0; border-radius: 4px; padding: 1px 6px; box-shadow: none; }
+  .seg-label.grey { background: #6b7280; }
+  .seg-label::before { display: none; }
+  .who { font-weight: 700; }
+  .stale { opacity: .55; }
+  #lightbox { position: fixed; inset: 0; background: rgba(0,0,0,.85); display: grid; place-items: center; z-index: 5000; cursor: zoom-out; }
+  #lightbox img { max-width: 92vw; max-height: 92vh; }
+  #status { font-size: 12px; color: var(--muted); }
+</style>
+</head>
+<body>
+
+<!-- ============ Inloggen ============ -->
+<div id="login">
+  <form id="loginForm">
+    <h1>SPOOR</h1>
+    <div class="muted">Commandopost · log in als zoekleider</div>
+    <input type="password" id="password" placeholder="Wachtwoord" autocomplete="current-password" autofocus>
+    <button type="submit">Inloggen</button>
+    <div class="error" id="loginError"></div>
+  </form>
+</div>
+
+<!-- ============ Dashboard ============ -->
+<div id="app" class="hidden">
+  <header>
+    <span class="logo">SPOOR</span>
+    <span class="title" id="opTitle">Kies of maak een zoekactie</span>
+    <span class="spacer"></span>
+    <span id="status"></span>
+    <button class="secondary" id="logout">Uitloggen</button>
+  </header>
+
+  <aside id="sidebar">
+    <div class="card" style="display:grid; gap:8px">
+      <h3>Nieuwe zoekactie</h3>
+      <input type="text" id="newName" placeholder="Naam, bijv. Vermiste wandelaar Hoog Soeren">
+      <label class="check"><input type="checkbox" id="newDemo"> Met oefendata (sectoren, teams, opdrachten)</label>
+      <button id="createOp">Aanmaken</button>
+    </div>
+    <h3 style="margin-top:6px">Zoekacties</h3>
+    <div id="ops"></div>
+  </aside>
+
+  <div id="map"></div>
+
+  <section id="panel">
+    <div id="joinbox" class="hidden">
+      <div>
+        <div class="muted">Aanmeldcode voor zoekers</div>
+        <div id="joincode">——————</div>
+        <div class="row" style="margin-top:6px">
+          <button class="secondary" id="rotate" title="Oude code werkt daarna niet meer">Nieuwe code</button>
+        </div>
+      </div>
+      <div id="qr"></div>
+    </div>
+    <nav class="tabs">
+      <button data-tab="tAssignments" class="active">Opdrachten</button>
+      <button data-tab="tTeams">Teams</button>
+      <button data-tab="tClues">Waarnemingen</button>
+      <button data-tab="tLog">Logboek</button>
+    </nav>
+    <div style="min-height:0; display:grid">
+      <div class="tab" id="tAssignments"></div>
+      <div class="tab hidden" id="tTeams"></div>
+      <div class="tab hidden" id="tClues"></div>
+      <div class="tab hidden" id="tLog"></div>
+    </div>
+  </section>
+</div>
+
+<div id="lightbox" class="hidden"><img alt=""></div>
+
+<script src="lib/leaflet/leaflet.js"></script>
+<script src="lib/qrcode/qrcode.js"></script>
+<script>
+"use strict";
+// ---------------------------------------------------------------------------
+// SPOOR commandopost: leest elke 5 seconden het overzicht van de gekozen actie.
+// Alle tekst uit het veld wordt ge-escaped (komt van telefoons).
+// ---------------------------------------------------------------------------
+
+const $ = (s) => document.querySelector(s);
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const time = (iso) => iso ? new Date(iso).toLocaleTimeString("nl-NL", { hour: "2-digit", minute: "2-digit" }) : "";
+const ago = (iso) => { const s = Math.max(0, (Date.now() - new Date(iso)) / 1000); return s < 10 ? "zojuist" : s < 60 ? `${Math.round(s)} s` : s < 3600 ? `${Math.round(s / 60)} min` : `${Math.round(s / 3600)} u`; };
+
+const NL = {
+  status: { Draft: "Concept", Issued: "Uitgegeven", Accepted: "Gezien", InProgress: "Bezig", Completed: "Afgerond", Debriefed: "Gedebrieft", Cancelled: "Ingetrokken" },
+  colour: { Draft: "#6b7280", Issued: "#f57c00", Accepted: "#1e88e5", InProgress: "#2e7d32", Completed: "#6b7280", Debriefed: "#6b7280", Cancelled: "#c62828" },
+  clue: { Person: "Persoon", Clothing: "Kleding", Object: "Voorwerp", Footprint: "Spoor", Witness: "Getuige", Scent: "Aanslag hond", Other: "Overig" },
+  clueStatus: { New: "Nieuw", Acknowledged: "Gezien", Relevant: "Relevant", NotRelevant: "Niet relevant", Confirmed: "Bevestigd" },
+  method: { Hasty: "Snelle zoekactie", LineSearch: "Linie", Grid: "Raster", Perimeter: "Afzetting", Attraction: "Roepen", Drone: "Drone", K9: "Speurhond", Other: "Overig" },
+};
+
+let token = sessionStorage.getItem("spoor.token");
+let currentOp = null;
+let overview = null;
+let fitted = false;
+let pollTimer = null;
+
+// ---------- API ----------
+async function api(path, options = {}) {
+  const res = await fetch(path, {
+    ...options,
+    headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(options.headers || {}) },
+  });
+  if (res.status === 401) { logout(); throw new Error("Niet ingelogd"); }
+  if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+  return res.status === 204 ? null : res.json();
+}
+
+// ---------- Inloggen ----------
+$("#loginForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  $("#loginError").textContent = "";
+  try {
+    const res = await fetch("api/admin/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password: $("#password").value }) });
+    if (res.status === 429) throw new Error("Te veel pogingen, wacht een paar minuten.");
+    if (!res.ok) throw new Error("Onjuist wachtwoord.");
+    token = (await res.json()).token;
+    sessionStorage.setItem("spoor.token", token);
+    start();
+  } catch (err) { $("#loginError").textContent = err.message; }
+});
+
+function logout() {
+  token = null;
+  sessionStorage.removeItem("spoor.token");
+  clearInterval(pollTimer);
+  $("#app").classList.add("hidden");
+  $("#login").classList.remove("hidden");
+}
+$("#logout").addEventListener("click", logout);
+
+// ---------- Kaart ----------
+let map, layers;
+function initMap() {
+  map = L.map("map", { zoomControl: true }).setView([52.15, 5.4], 8);
+  const brt = L.tileLayer("https://service.pdok.nl/brt/achtergrondkaart/wmts/v2_0/standaard/EPSG:3857/{z}/{x}/{y}.png",
+    { maxZoom: 19, attribution: "© Kadaster / PDOK" }).addTo(map);
+  const foto = L.tileLayer("https://service.pdok.nl/hwh/luchtfotorgb/wmts/v1_0/Actueel_orthoHR/EPSG:3857/{z}/{x}/{y}.jpeg",
+    { maxZoom: 20, attribution: "© Beeldmateriaal Nederland / PDOK" });
+  layers = {
+    segments: L.layerGroup().addTo(map),
+    tracks: L.layerGroup().addTo(map),
+    clues: L.layerGroup().addTo(map),
+    people: L.layerGroup().addTo(map),
+    places: L.layerGroup().addTo(map),
+  };
+  L.control.layers({ "Topografisch": brt, "Luchtfoto": foto }, {
+    "Sectoren": layers.segments, "Tracks": layers.tracks, "Waarnemingen": layers.clues, "Zoekers": layers.people,
+  }, { collapsed: true }).addTo(map);
+  L.control.scale({ imperial: false }).addTo(map);
+}
+
+// ---------- Acties ----------
+async function loadOps() {
+  const ops = await api("api/operations");
+  $("#ops").innerHTML = ops.length ? "" : `<div class="muted">Nog geen zoekacties.</div>`;
+  for (const o of ops) {
+    const el = document.createElement("div");
+    el.className = "op" + (o.id === currentOp ? " active" : "");
+    el.innerHTML = `<div class="code">${esc(o.code)} · ${o.members} zoekers · ${o.clues} waarnemingen</div><div>${esc(o.name)}</div>`;
+    el.onclick = () => selectOp(o.id);
+    $("#ops").appendChild(el);
+  }
+  if (!currentOp && ops.length) selectOp(ops[0].id);
+}
+
+$("#createOp").addEventListener("click", async () => {
+  const name = $("#newName").value.trim() || "Zoekactie";
+  const op = await api("api/operations", { method: "POST", body: JSON.stringify({ name, code: null, withDemoData: $("#newDemo").checked }) });
+  $("#newName").value = "";
+  currentOp = null;
+  await loadOps();
+  selectOp(op.id);
+});
+
+$("#rotate").addEventListener("click", async () => {
+  if (!currentOp || !confirm("Nieuwe aanmeldcode maken? De oude code werkt daarna niet meer (al aangemelde zoekers blijven aangemeld).")) return;
+  await api(`api/operations/${currentOp}/joincode`, { method: "POST" });
+  refresh();
+});
+
+function selectOp(id) {
+  currentOp = id;
+  fitted = false;
+  document.querySelectorAll(".op").forEach(el => el.classList.remove("active"));
+  loadOps();
+  refresh();
+}
+
+// ---------- Overzicht verversen ----------
+async function refresh() {
+  if (!currentOp) return;
+  try {
+    overview = await api(`api/operations/${currentOp}/overview`);
+    render();
+    $("#status").textContent = `Bijgewerkt ${time(overview.serverTime)}`;
+  } catch (err) {
+    $("#status").textContent = `Verbinding mislukt (${err.message}), opnieuw over 5 s`;
+  }
+}
+
+function render() {
+  const o = overview;
+  $("#opTitle").textContent = `${o.operation.code} · ${o.operation.name}`;
+
+  // Aanmeldcode + QR (spoor://join?server=…&code=… voor scannen in de app)
+  $("#joinbox").classList.remove("hidden");
+  const code = o.joinCode || "";
+  $("#joincode").textContent = code.replace(/(\d{3})(\d{3})/, "$1 $2");
+  const qr = qrcode(0, "M");
+  qr.addData(`spoor://join?server=${encodeURIComponent(location.origin + location.pathname.replace(/\/$/, ""))}&code=${code}`);
+  qr.make();
+  $("#qr").innerHTML = qr.createSvgTag({ cellSize: 3, margin: 2 });
+
+  const members = Object.fromEntries(o.members.map(m => [m.id, m]));
+  const teams = Object.fromEntries(o.teams.map(t => [t.id, t]));
+  const segments = Object.fromEntries(o.segments.map(s => [s.id, s]));
+  const memberTeam = {};
+  for (const ms of o.memberships) if (!ms.leftAt) memberTeam[ms.memberId] = ms.teamId;
+  const colourOf = (teamId) => teams[teamId]?.colourHex || "#1e88e5";
+
+  // Sectoren
+  layers.segments.clearLayers();
+  const bounds = [];
+  for (const s of o.segments) {
+    const ll = s.boundary.map(p => [p.latitude, p.longitude]);
+    if (ll.length < 3) continue;
+    bounds.push(...ll);
+    const active = o.assignments.some(a => a.segmentId === s.id && a.status === "InProgress");
+    L.polygon(ll, { color: active ? "#2e7d32" : "#f57c00", weight: active ? 4 : 2, fillOpacity: 0.12 })
+      .bindTooltip(esc(s.code), { permanent: true, direction: "center", className: "seg-label" + (active ? "" : " grey") })
+      .bindPopup(`<b>Sector ${esc(s.code)}</b><br>POA ${(s.probabilityOfArea * 100).toFixed(0)}% · cum. POD ${(s.cumulativePod * 100).toFixed(0)}%`)
+      .addTo(layers.segments);
+  }
+
+  // Tracks
+  layers.tracks.clearLayers();
+  for (const t of o.tracks) {
+    if (t.points.length < 2) continue;
+    const m = members[t.memberId];
+    L.polyline(t.points, { color: colourOf(t.teamId ?? memberTeam[t.memberId]), weight: 3, opacity: 0.85 })
+      .bindPopup(`<b>${esc(m?.displayName)}</b><br>${time(t.startedAt)}–${t.endedAt ? time(t.endedAt) : "nu"} · ${(t.lengthMeters / 1000).toFixed(2)} km`)
+      .addTo(layers.tracks);
+    bounds.push(...t.points);
+  }
+
+  // Zoekers (laatste positie)
+  layers.people.clearLayers();
+  for (const p of o.positions) {
+    const stale = (Date.now() - new Date(p.timestamp)) > 5 * 60 * 1000;
+    L.circleMarker([p.latitude, p.longitude], { radius: 8, color: "#fff", weight: 2, fillColor: colourOf(p.teamId ?? memberTeam[p.memberId]), fillOpacity: stale ? 0.4 : 1 })
+      .bindTooltip(`<span class="who">${esc(p.callsign || p.name)}</span> · ${ago(p.timestamp)}`, { permanent: true, direction: "right", offset: [8, 0], className: stale ? "stale" : "" })
+      .addTo(layers.people);
+    bounds.push([p.latitude, p.longitude]);
+  }
+
+  // Waarnemingen
+  layers.clues.clearLayers();
+  const photosOf = (clueId) => o.attachments.filter(a => a.ownerId === clueId && a.remoteUri);
+  for (const c of o.clues) {
+    const html = clueHtml(c, members, photosOf(c.id));
+    L.circleMarker([c.position.latitude, c.position.longitude], { radius: 9, color: "#fff", weight: 2, fillColor: c.type === "Person" ? "#ff1744" : "#c62828", fillOpacity: 1 })
+      .bindTooltip(esc(c.code), { direction: "top", offset: [0, -8] })
+      .bindPopup(html, { maxWidth: 320 })
+      .addTo(layers.clues);
+  }
+
+  // Commandopost e.d.
+  layers.places.clearLayers();
+  for (const k of o.keyLocations) {
+    L.marker([k.position.latitude, k.position.longitude]).bindTooltip(esc(k.label)).addTo(layers.places);
+  }
+
+  if (!fitted && bounds.length) { map.fitBounds(bounds, { padding: [40, 40], maxZoom: 16 }); fitted = true; }
+
+  // ---- Panelen ----
+  $("#tAssignments").innerHTML = o.assignments.length ? o.assignments
+    .sort((a, b) => a.code.localeCompare(b.code))
+    .map(a => `<div class="item">
+        <div class="head"><span>${esc(a.code)} · sector ${esc(segments[a.segmentId]?.code ?? "?")}</span>
+        <span class="pill" style="background:${NL.colour[a.status]}">${NL.status[a.status] ?? a.status}</span></div>
+        <div class="muted">${esc(teams[a.teamId]?.callsign ?? "?")} · ${NL.method[a.method] ?? a.method} · ${a.plannedSpacingMeters} m
+        ${a.reportedCoveragePercent != null ? ` · dekking ${a.reportedCoveragePercent}%` : ""}</div>
+      </div>`).join("") : `<div class="muted">Nog geen opdrachten. Sectoren en opdrachten maken komt in de volgende stap.</div>`;
+
+  $("#tTeams").innerHTML = o.teams.map(t => {
+    const ids = o.memberships.filter(m => m.teamId === t.id && !m.leftAt).map(m => m.memberId);
+    const rows = ids.map(id => {
+      const m = members[id];
+      const p = o.positions.find(x => x.memberId === id);
+      return `<div>${esc(m?.displayName)}${m?.callsign ? ` (${esc(m.callsign)})` : ""} <span class="muted">${p ? "· gezien " + ago(p.timestamp) + " geleden" : "· nog geen positie"}</span></div>`;
+    }).join("") || `<div class="muted">Geen leden</div>`;
+    return `<div class="item"><div class="head"><span style="color:${esc(t.colourHex)}">●</span><span style="flex:1">${esc(t.callsign)}</span></div>${rows}</div>`;
+  }).join("") + (() => {
+    const loose = o.members.filter(m => !memberTeam[m.id]);
+    return loose.length ? `<div class="item"><div class="head">Zonder team</div>${loose.map(m => `<div>${esc(m.displayName)}</div>`).join("")}</div>` : "";
+  })() || `<div class="muted">Nog geen teams.</div>`;
+
+  $("#tClues").innerHTML = o.clues.length ? [...o.clues]
+    .sort((a, b) => new Date(b.observedAt) - new Date(a.observedAt))
+    .map(c => `<div class="item">${clueHtml(c, members, photosOf(c.id))}</div>`).join("")
+    : `<div class="muted">Nog geen waarnemingen.</div>`;
+
+  $("#tLog").innerHTML = o.log.length ? o.log
+    .map(l => `<div class="item"><span class="log-time">${time(l.timestamp)}</span>${esc(l.message)}</div>`).join("")
+    : `<div class="muted">Logboek is leeg.</div>`;
+}
+
+function clueHtml(c, members, photos) {
+  const who = members[c.reportedByMemberId];
+  const thumbs = photos.map(a => `<img src="${esc(a.remoteUri)}?access_token=${encodeURIComponent(token)}" alt="foto" data-full>`).join("");
+  return `<div class="head"><span>${esc(c.code)} · ${NL.clue[c.type] ?? c.type}</span>
+      <span class="pill" style="background:${c.type === "Person" ? "#c62828" : "#6b7280"}">${NL.clueStatus[c.status] ?? c.status}</span></div>
+    <div>${esc(c.description)}</div>
+    <div class="muted">${time(c.observedAt)} · ${esc(who?.displayName ?? "?")} · ${c.leftInPlace ? "ter plaatse gelaten" : "meegenomen"}</div>
+    ${thumbs ? `<div class="thumbs">${thumbs}</div>` : ""}`;
+}
+
+// Foto groot bekijken
+document.addEventListener("click", (e) => {
+  if (e.target.matches("img[data-full]")) { $("#lightbox img").src = e.target.src; $("#lightbox").classList.remove("hidden"); }
+});
+$("#lightbox").addEventListener("click", () => $("#lightbox").classList.add("hidden"));
+
+// Tabbladen
+document.querySelectorAll(".tabs button").forEach(b => b.addEventListener("click", () => {
+  document.querySelectorAll(".tabs button").forEach(x => x.classList.toggle("active", x === b));
+  document.querySelectorAll(".tab").forEach(t => t.classList.toggle("hidden", t.id !== b.dataset.tab));
+}));
+
+// ---------- Start ----------
+async function start() {
+  $("#login").classList.add("hidden");
+  $("#app").classList.remove("hidden");
+  if (!map) initMap();
+  setTimeout(() => map.invalidateSize(), 50);
+  await loadOps();
+  clearInterval(pollTimer);
+  pollTimer = setInterval(refresh, 5000);
+}
+
+if (token) start().catch(() => logout());
+</script>
+</body>
+</html>

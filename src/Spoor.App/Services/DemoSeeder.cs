@@ -10,10 +10,17 @@ namespace Spoor.App.Services;
 /// </summary>
 public sealed class DemoSeeder(EntityStore store, AppSession session)
 {
+    private const string DemoOperationKey = "spoor.demo_operation_id";
+
     public async Task EnsureSeededAsync()
     {
-        if (session.ActiveOperationId is { } opId && await store.GetAsync<Operation>(opId) is not null)
+        if (Guid.TryParse(Preferences.Default.Get(DemoOperationKey, ""), out var demoId)
+            && await store.GetAsync<Operation>(demoId) is not null)
+        {
+            session.ActiveOperationId = demoId;
+            session.OperationTitle = "2026-DEMO · Oefening Hoog Soeren";
             return;
+        }
 
         var me = new Member { DisplayName = "Demo zoeker", Callsign = "Bravo-2", Roles = MemberRole.Searcher | MemberRole.TeamLeader };
         session.MemberId = me.Id;
@@ -65,6 +72,8 @@ public sealed class DemoSeeder(EntityStore store, AppSession session)
         await store.SaveFromServerAsync(opd2);
 
         session.ActiveOperationId = op.Id;
+        session.OperationTitle = $"{op.Code} · {op.Name}";
+        Preferences.Default.Set(DemoOperationKey, op.Id.ToString());
     }
 
     private static Segment Square(Guid opId, string code, double lat, double lon, double sizeMeters,

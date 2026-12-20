@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Spoor.Server</RootNamespace>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+
+  <!--
+    SpoorOffline=true: bouwen zonder NuGet (alleen geheugenopslag), gebruikt voor de tests in de ontwikkelomgeving.
+    Normale build (GitHub/Docker): SQLite-opslag op schijf.
+  -->
+  <PropertyGroup Condition="'$(SpoorOffline)' == 'true'">
+    <DefineConstants>$(DefineConstants);SPOOR_OFFLINE</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(SpoorOffline)' != 'true'">
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.0" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(SpoorOffline)' == 'true'">
+    <Compile Remove="Storage\SqliteSyncStore.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Spoor.Core\Spoor.Core.csproj" />
+  </ItemGroup>
+
+</Project>

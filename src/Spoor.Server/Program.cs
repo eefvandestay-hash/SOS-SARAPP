@@ -1,0 +1,181 @@
+using System.Security.Cryptography;
+using System.Text.Json.Serialization;
+using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.HttpOverrides;
+using Spoor.Core.Domain;
+using Spoor.Core.Sync;
+using Spoor.Server;
+using Spoor.Server.Auth;
+using Spoor.Server.Services;
+using Spoor.Server.Storage;
+
+var builder = WebApplication.CreateBuilder(args);
+
+// ---------- Instellingen (omgevingsvariabelen) ----------
+var options = ServerOptions.FromEnvironment(builder.Configuration);
+Directory.CreateDirectory(options.DataDirectory);
+builder.Services.AddSingleton(options);
+builder.Services.AddSingleton(TimeProvider.System);
+
+builder.Services.AddSingleton<ISyncStore>(_ =>
+{
+#if SPOOR_OFFLINE
+    return new InMemorySyncStore();
+#else
+    return options.UseMemoryStore
+        ? new InMemorySyncStore()
+        : new SqliteSyncStore(Path.Combine(options.DataDirectory, "spoor.db"));
+#endif
+});
+builder.Services.AddSingleton<TokenService>();
+builder.Services.AddSingleton<SyncService>();
+builder.Services.AddSingleton<OperationService>();
+builder.Services.AddSingleton<AttachmentService>();
+
+builder.Services.ConfigureHttpJsonOptions(o =>
+{
+    o.SerializerOptions.Converters.Add(new JsonStringEnumConverter());
+    o.SerializerOptions.DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull;
+});
+
+builder.WebHost.ConfigureKestrel(k => k.Limits.MaxRequestBodySize = AttachmentService.MaxBytes + 1024 * 1024);
+
+// Aanmeldcodes zijn 6 cijfers: raden afremmen.
+builder.Services.AddRateLimiter(o =>
+{
+    o.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    o.AddPolicy("join", ctx => RateLimitPartition.GetFixedWindowLimiter(
+        ctx.Connection.RemoteIpAddress?.ToString() ?? "onbekend",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromMinutes(5) }));
+    o.AddPolicy("login", ctx => RateLimitPartition.GetFixedWindowLimiter(
+        ctx.Connection.RemoteIpAddress?.ToString() ?? "onbekend",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromMinutes(5) }));
+});
+
+builder.Services.Configure<ForwardedHeadersOptions>(o =>
+{
+    o.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+    o.KnownIPNetworks.Clear();
+    o.KnownProxies.Clear();
+});
+
+var app = builder.Build();
+
+app.UseForwardedHeaders();
+app.UseRateLimiter();
+app.UseDefaultFiles();
+app.UseStaticFiles();
+
+if (options.GeneratedAdminPassword)
+    app.Logger.LogWarning("Geen SPOOR_ADMIN_PASSWORD ingesteld. Tijdelijk beheerderswachtwoord: {Password}", options.AdminPassword);
+
+var field = new RequireCallerFilter(adminOnly: false);
+var admin = new RequireCallerFilter(adminOnly: true);
+
+// ---------- Algemeen ----------
+
+app.MapGet("/api/health", (TimeProvider t) => Results.Ok(new { status = "ok", time = t.GetUtcNow(), version = ServerOptions.Version }));
+
+// ---------- Aanmelden ----------
+
+app.MapPost("/api/admin/login", async (AdminLoginRequest req, TokenService tokens) =>
+{
+    if (string.IsNullOrEmpty(req.Password) || !TokenService.SecretEquals(req.Password, options.AdminPassword))
+        return Results.Unauthorized();
+    var token = await tokens.IssueAsync(new Caller(null, null, null, MemberRole.SearchManager | MemberRole.Administrator),
+        TokenService.AdminTokenLifetime);
+    return Results.Ok(new AdminLoginResponse(token));
+}).RequireRateLimiting("login");
+
+app.MapPost("/api/join", async (JoinRequest req, OperationService ops) =>
+{
+    var result = await ops.JoinAsync(req);
+    return result is null ? Results.NotFound(new { error = "Onbekende of verlopen aanmeldcode." }) : Results.Ok(result);
+}).RequireRateLimiting("join");
+
+// ---------- Sync (app en dashboard) ----------
+
+app.MapPost("/api/sync/push", async (PushRequest req, HttpContext ctx, SyncService sync) =>
+    Results.Ok(await sync.PushAsync(req, ctx.GetCaller()!))).AddEndpointFilter(field);
+
+app.MapPost("/api/sync/pull", async (PullRequest req, HttpContext ctx, SyncService sync) =>
+    Results.Ok(await sync.PullAsync(req, ctx.GetCaller()!))).AddEndpointFilter(field);
+
+// ---------- Bijlagen ----------
+
+app.MapPut("/api/attachments/{id:guid}", async (Guid id, HttpContext ctx, AttachmentService files) =>
+{
+    var outcome = await files.StoreAsync(id, ctx.Request.Body, ctx.Request.Headers["X-Content-Sha256"].FirstOrDefault(), ctx.GetCaller()!);
+    return outcome switch
+    {
+        UploadOutcome.Stored or UploadOutcome.AlreadyStored => Results.NoContent(),
+        UploadOutcome.UnknownAttachment => Results.Conflict(new { error = "Bijlage nog niet bekend; eerst gegevens synchroniseren." }),
+        UploadOutcome.Forbidden => Results.Forbid(),
+        UploadOutcome.TooLarge => Results.StatusCode(StatusCodes.Status413PayloadTooLarge),
+        _ => Results.BadRequest(new { error = "Controlecode (SHA-256) klopt niet." }),
+    };
+}).AddEndpointFilter(field);
+
+app.MapGet("/api/attachments/{id:guid}", async (Guid id, HttpContext ctx, AttachmentService files) =>
+{
+    var file = await files.OpenAsync(id, ctx.GetCaller()!);
+    return file is { } f ? Results.File(f.Path, f.ContentType) : Results.NotFound();
+}).AddEndpointFilter(field);
+
+// ---------- Commandopost (dashboard) ----------
+
+app.MapGet("/api/operations", async (OperationService ops) => Results.Ok(await ops.ListAsync())).AddEndpointFilter(admin);
+
+app.MapPost("/api/operations", async (CreateOperationRequest req, OperationService ops) =>
+{
+    var op = await ops.CreateAsync(req);
+    return Results.Ok(new { op.Id, op.Code, op.Name });
+}).AddEndpointFilter(admin);
+
+app.MapGet("/api/operations/{id:guid}/overview", async (Guid id, OperationService ops) =>
+    await ops.OverviewAsync(id) is { } o ? Results.Ok(o) : Results.NotFound()).AddEndpointFilter(admin);
+
+app.MapPost("/api/operations/{id:guid}/joincode", async (Guid id, OperationService ops) =>
+    Results.Ok(new { code = await ops.RotateJoinCodeAsync(id) })).AddEndpointFilter(admin);
+
+app.Run();
+
+namespace Spoor.Server
+{
+    /// <summary>Instellingen via omgevingsvariabelen (Docker/hosting).</summary>
+    public sealed class ServerOptions
+    {
+        public const string Version = "0.1.0";
+
+        public required string DataDirectory { get; init; }
+        public required string AdminPassword { get; init; }
+        public bool GeneratedAdminPassword { get; init; }
+        public bool UseMemoryStore { get; init; }
+
+        public static ServerOptions FromEnvironment(IConfiguration config)
+        {
+            string data = config["SPOOR_DATA"] ?? Path.Combine(AppContext.BaseDirectory, "data");
+            string? password = config["SPOOR_ADMIN_PASSWORD"];
+            bool generated = string.IsNullOrWhiteSpace(password);
+            if (generated)
+            {
+                // Bewaard in de datamap zodat het na een herstart gelijk blijft.
+                Directory.CreateDirectory(data);
+                string file = Path.Combine(data, "admin-password.txt");
+                if (File.Exists(file)) password = File.ReadAllText(file).Trim();
+                else
+                {
+                    password = Convert.ToBase64String(RandomNumberGenerator.GetBytes(12)).Replace('/', 'x').Replace('+', 'y');
+                    File.WriteAllText(file, password);
+                }
+            }
+            return new ServerOptions
+            {
+                DataDirectory = data,
+                AdminPassword = password!,
+                GeneratedAdminPassword = generated,
+                UseMemoryStore = string.Equals(config["SPOOR_STORE"], "memory", StringComparison.OrdinalIgnoreCase),
+            };
+        }
+    }
+}

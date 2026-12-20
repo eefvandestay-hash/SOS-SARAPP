@@ -1,0 +1,21 @@
+SPOOR-server - testen op je eigen pc
+====================================
+
+1. Pak deze zip uit naar een vaste map, bijv. C:\SPOOR-server
+2. Dubbelklik start-spoor.bat
+   - Windows kan waarschuwen ("Windows heeft uw pc beschermd"): klik op
+     "Meer informatie" > "Toch uitvoeren". De bestanden zijn niet ondertekend.
+   - De eerste keer wordt cloudflared.exe gedownload (de tunnel).
+3. Het dashboard opent in de browser. Het wachtwoord staat in
+   data\admin-password.txt (wordt bij de eerste start aangemaakt).
+4. In het zwarte venster verschijnt een adres zoals
+   https://abc-def-ghi.trycloudflare.com
+   Dat vul je in de app in als serveradres.
+
+Goed om te weten
+- De pc moet aan blijven en internet hebben zolang je test.
+- Het tunneladres verandert bij elke herstart: zoekers moeten dan het
+  nieuwe adres invullen (Afmelden > opnieuw aanmelden).
+- Alle gegevens staan in de map data (database en foto's).
+  Weggooien = opnieuw beginnen.
+- Dit is alleen voor testen. Voor echte inzet: een vaste server (zie docs\SERVER.md).

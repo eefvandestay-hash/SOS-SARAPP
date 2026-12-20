@@ -19,6 +19,7 @@ public static class MauiProgram
             new LocalDatabase(Path.Combine(FileSystem.AppDataDirectory, "spoor.db3")));
         builder.Services.AddSingleton<EntityStore>();
         builder.Services.AddSingleton<TrackPointStore>();
+        builder.Services.AddSingleton<SqliteSyncLocalStore>();
 
         // Diensten
         builder.Services.AddSingleton<AppSession>();
@@ -27,6 +28,7 @@ public static class MauiProgram
         builder.Services.AddSingleton<MediaStore>();
         builder.Services.AddSingleton<ClueService>();
         builder.Services.AddSingleton<OfflineMapService>();
+        builder.Services.AddSingleton<SyncEngine>();
 #if ANDROID
         builder.Services.AddSingleton<ILocationTracker, Spoor.App.Droid.AndroidLocationTracker>();
 #elif IOS
@@ -41,6 +43,8 @@ public static class MauiProgram
         builder.Services.AddTransient<ClueReportViewModel>();
         builder.Services.AddTransient<ClueReportPage>();
         builder.Services.AddTransient<MapPage>();
+        builder.Services.AddTransient<JoinViewModel>();
+        builder.Services.AddTransient<JoinPage>();
 
 #if DEBUG
         builder.Logging.AddDebug();

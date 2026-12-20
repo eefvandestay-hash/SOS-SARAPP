@@ -84,6 +84,24 @@ public sealed class TrackUploadRow
     public long? LastUploadAtTicks { get; set; }
 }
 
+/// <summary>Foto's die al op de server staan.</summary>
+[Table("uploads")]
+public sealed class UploadRow
+{
+    [PrimaryKey]
+    public Guid AttachmentId { get; set; }
+    public long UploadedAtTicks { get; set; }
+}
+
+/// <summary>Kleine sleutel/waarde-tabel voor sync-stand (cursor).</summary>
+[Table("sync_state")]
+public sealed class SyncStateRow
+{
+    [PrimaryKey]
+    public string Key { get; set; } = "";
+    public long Value { get; set; }
+}
+
 internal static class Ticks
 {
     public static long From(DateTimeOffset value) => value.UtcTicks;
