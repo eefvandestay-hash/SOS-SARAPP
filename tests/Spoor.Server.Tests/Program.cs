@@ -163,6 +163,30 @@ try
         Check("zone-informatie vereist inloggen", (await anon.GetAsync("api/dronezones/info?lat=52.31&lon=4.76")).StatusCode == HttpStatusCode.Unauthorized);
     }
 
+    // ---------- Officiële dronezones (ED-318) ----------
+    string edFile = Path.Combine(AppContext.BaseDirectory, "../../../../data/ED318zoneringsbestand.json");
+    if (!external && File.Exists(edFile))
+    {
+        Console.WriteLine("Dronezones (ED-318)");
+        using var anon3 = NewHttp();
+        Check("nog geen zones → 404", (await anon3.GetAsync("api/geozones")).StatusCode == HttpStatusCode.NotFound);
+        var noAuthUp = await anon3.PostAsync("api/geozones", new StringContent("{}"));
+        Check("uploaden vereist zoekleider", noAuthUp.StatusCode == HttpStatusCode.Unauthorized);
+        var badUp = await adminHttp.PostAsync("api/geozones", new StringContent("{\"type\":\"iets anders\"}"));
+        Check("verkeerd bestand geweigerd", badUp.StatusCode == HttpStatusCode.BadRequest);
+        var up = await adminHttp.PostAsync("api/geozones", new StreamContent(File.OpenRead(edFile)));
+        var summary = await up.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+        Check("echt zoneringsbestand geüpload: 761 zones", up.IsSuccessStatusCode && summary.GetProperty("count").GetInt32() == 761, await up.Content.ReadAsStringAsync());
+        var gz = new HttpRequestMessage(HttpMethod.Get, "api/geozones");
+        gz.Headers.AcceptEncoding.ParseAdd("gzip");
+        var gzResp = await anon3.SendAsync(gz);
+        long compressed = (await gzResp.Content.ReadAsByteArrayAsync()).Length;
+        Check("zones gecomprimeerd verstuurd", gzResp.Content.Headers.ContentEncoding.Contains("gzip"), $"{compressed / 1024} kB");
+        var zonesSet = await anon3.GetFromJsonAsync<Spoor.Core.Geo.GeoZoneSet>("api/geozones", SpoorJson.Options);
+        Check("app/dashboard krijgen 761 zones zonder inloggen", zonesSet!.Zones.Count == 761);
+        Console.WriteLine($"        (gecomprimeerd {compressed / 1024} kB)");
+    }
+
     // ---------- Luchtruim (openAIP) ----------
     if (!external)
     {

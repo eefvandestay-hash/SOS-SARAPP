@@ -17,6 +17,8 @@ Eén programma (Docker-container) voor:
 | `SPOOR_OPENAIP_KEY` | API-sleutel van openaip.net (of zet hem in `/data/openaip-key.txt`) | — |
 | `SPOOR_DRONE_WMS` | Optioneel: WMS met dronezones (de PDOK-dienst `drone-no-flyzones` bestaat niet meer) | uit |
 
+**Officiële dronezones:** het zoneringsbestand van IenW (ED-318-formaat, `ED318zoneringsbestand_….json`) staat in `/data/geozones-ed318.json`. Een nieuwe versie zet je erop via het dashboard (kaartje *Dronezones (officieel)* → *Zoneringsbestand bijwerken*). Dashboard en app tonen de zones met het bericht van de overheid, hoogtes en tijden; de app bewaart ze ook offline.
+
 **Luchtruim:** de server haalt het Nederlandse luchtruim één keer per dag bij openAIP op (licentie CC BY-NC 4.0, bronvermelding verplicht), houdt de zones die voor drones ertoe doen (CTR, ATZ, verboden/beperkt/gevaarlijk gebied en laag beginnend luchtruim) en geeft ze via `/api/airspaces` aan dashboard en app. Natuurgebieden en tijdelijke beperkingen (NOTAM) zitten er niet in: GoDrone blijft leidend.
 
 Alles staat in de map `/data`: `spoor.db` (SQLite) en `attachments/`. **Maak daar dagelijks een back-up van.**

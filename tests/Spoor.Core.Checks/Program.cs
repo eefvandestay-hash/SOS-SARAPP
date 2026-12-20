@@ -127,6 +127,46 @@ Check("heen en terug", JoinLink.TryParse(new JoinLink("https://x.nl", "654321").
 Check("verkeerde code geweigerd", !JoinLink.TryParse("https://x.nl/j/12345", out _));
 Check("andere link geweigerd", !JoinLink.TryParse("https://x.nl/iets/anders", out _) && !JoinLink.TryParse("ftp://x.nl/j/123456", out _) && !JoinLink.TryParse("geen link", out _));
 
+Console.WriteLine("ED-318 zoneringsbestand");
+var circle = Ed318.Circle(52.0, 5.0, 500);
+Check("cirkel: 48 punten op 500 m", circle.Count == 48 && circle.All(p => Math.Abs(GeoMath.DistanceMeters(new(52.0, 5.0), p) - 500) < 2));
+Check("cirkel-oppervlakte ≈ πr²", Near(GeoMath.PolygonAreaSquareMeters(circle), Math.PI * 500 * 500, Math.PI * 500 * 500 * 0.01));
+string mini = """
+{"type":"FeatureCollection","name":"UASGeoZones NL","metadata":{"validFrom":"2026-11-26T00:00:00Z","issued":"2026-11-18T11:12:17Z","provider":[{"text":"Ministry","lang":"en-GB"}]},
+ "features":[
+  {"type":"Feature","geometry":{"type":"Point","coordinates":[5.677222,53.451667],"extent":{"subType":"Circle","radius":3000.0},
+   "layer":{"upper":120.0,"upperReference":"AGL","lower":0.0,"lowerReference":"AGL","uom":"m"}},
+   "properties":{"identifier":"7.1","name":[{"text":"Nabijheid van vliegveld","lang":"nl-NL"}],"type":"CONDITIONAL","reason":["AIR_TRAFFIC"],
+   "restrictionConditions":"UAS_CATEGORY=[SPECIFIC,CERTIFIED]","message":[{"text":"OPEN cat. verboden","lang":"nl-NL"},{"text":"OPEN prohibited","lang":"en-GB"}],
+   "limitedApplicability":[{"startDateTime":"2024-01-01T00:00:00.00Z","endDateTime":"2099-12-31T23:59:59.00Z","schedule":[{"day":["MON"],"startTime":"06:00:00.00Z","endTime":"23:00:00.00Z"},{"day":["TUE"],"startTime":"06:00:00.00Z","endTime":"23:00:00.00Z"}]}]}},
+  {"type":"Feature","geometry":{"type":"Polygon","coordinates":[[[6.0,53.0],[6.1,53.0],[6.1,53.1],[6.0,53.0]]],
+   "layer":{"upper":120.0,"upperReference":"AGL","lower":0.0,"lowerReference":"AGL","uom":"m"}},
+   "properties":{"identifier":"8.a","name":[{"text":"Waddenzee","lang":"nl-NL"}],"type":"PROHIBITED","reason":["SENSITIVE"],"restrictionConditions":"SPECIALOPERATION"}}
+ ]}
+""";
+var zset = Ed318.Parse(mini, DateTimeOffset.UtcNow);
+Check("ED-318: 2 zones, metadata", zset.Zones.Count == 2 && zset.ValidFrom?.Year == 2026 && zset.Provider == "Ministry");
+var z1 = zset.Zones[0];
+Check("  cirkel-zone: naam/bericht in het Nederlands", z1.Name == "Nabijheid van vliegveld" && z1.Message == "OPEN cat. verboden", z1.Message);
+Check("  hoogtes en soort", z1.Lower == "grond" && z1.Upper == "120 m AGL" && z1.Kind == "airtraffic");
+Check("  tijden samengevat", z1.Schedule == "ma, di 06:00–23:00 UTC", z1.Schedule);
+Check("  verboden vlak, ring niet dubbel gesloten", zset.Zones[1].Kind == "prohibited" && zset.Zones[1].Polygons[0].Count == 3 && zset.Zones[1].Schedule is null);
+bool threw = false;
+try { Ed318.Parse("{\"type\":\"Feature\"}", DateTimeOffset.UtcNow); } catch (FormatException) { threw = true; }
+Check("ander bestand geweigerd", threw);
+
+// Het echte bestand van het ministerie, als het er is (map tests/data).
+string realFile = Path.Combine(AppContext.BaseDirectory, "../../../../data/ED318zoneringsbestand.json");
+if (File.Exists(realFile))
+{
+    var real = Ed318.Parse(File.ReadAllText(realFile), DateTimeOffset.UtcNow);
+    Check("echt bestand: alle 761 zones gelezen", real.Zones.Count == 761, $"{real.Zones.Count}");
+    Check("  10 verboden, 52 toestemming", real.Zones.Count(z => z.Kind == "prohibited") == 10 && real.Zones.Count(z => z.Kind == "authorization") == 52);
+    Check("  Schiphol-zone aanwezig", real.Zones.Any(z => z.Name.Contains("SCHIPHOL", StringComparison.OrdinalIgnoreCase)));
+    Check("  alle vlakken binnen Nederland (ruim)", real.Zones.SelectMany(z => z.Polygons).SelectMany(r => r)
+        .All(p => p.Latitude is > 50.0 and < 54.5 && p.Longitude is > 2.5 and < 7.6));
+}
+
 Console.WriteLine();
 Console.WriteLine($"{passed} geslaagd, {failed} mislukt");
 return failed == 0 ? 0 : 1;

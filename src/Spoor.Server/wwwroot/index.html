@@ -119,6 +119,14 @@
       <label class="check"><input type="checkbox" id="newDemo"> Met oefendata (sectoren, teams, opdrachten)</label>
       <button id="createOp">Aanmaken</button>
     </div>
+    <div class="card" style="display:grid; gap:6px">
+      <h3>Dronezones (officieel)</h3>
+      <div class="muted" id="zoneInfo" style="font-size:12px">Laden…</div>
+      <label class="secondary" style="display:inline-block; text-align:center; cursor:pointer; padding:7px 10px; border-radius:8px; border:1px solid var(--line); background:var(--card)">
+        Zoneringsbestand bijwerken
+        <input type="file" id="zoneFile" accept=".json,application/json" style="display:none">
+      </label>
+    </div>
     <h3 style="margin-top:6px">Zoekacties</h3>
     <div id="ops"></div>
   </aside>
@@ -245,7 +253,73 @@ function logout() {
 $("#logout").addEventListener("click", logout);
 
 // ---------- Kaart ----------
-let map, layers, airspaceLayer, airspacesLoaded = false;
+let map, layers, airspaceLayer, airspacesLoaded = false, geozoneLayer, geozonesLoaded = false;
+
+// ---------- Officiële dronezones (ED-318, IenW) ----------
+const ZONE_STYLE = {
+  prohibited:    { color: "#d50000", label: "Verboden" },
+  authorization: { color: "#ff6d00", label: "Toestemming vereist" },
+  airtraffic:    { color: "#2962ff", label: "Luchtverkeer (vliegveld/heli)" },
+  sensitive:     { color: "#aa00ff", label: "Gevoelig gebied" },
+  limited:       { color: "#ffab00", label: "Beperkt (bijv. max. 30 m)" },
+};
+const ZONE_TYPE_NL = { PROHIBITED: "Verboden", REQ_AUTHORIZATION: "Toestemming vereist", CONDITIONAL: "Voorwaardelijk" };
+
+async function loadZoneInfo() {
+  try {
+    const i = await api("api/geozones/info");
+    const d = (v) => v ? new Date(v).toLocaleDateString("nl-NL", { timeZone: "UTC" }) : "?"; // datums uit het bestand zijn UTC
+    $("#zoneInfo").innerHTML = i.available
+      ? `${i.count} zones · geldig ${d(i.validFrom)} t/m ${d(i.validTo)}<br>uitgegeven ${d(i.issued)} · ${i.prohibited} verboden, ${i.authorization} toestemming`
+      : `<span style="color:#ff8a80">Nog geen zoneringsbestand.</span> Upload het ED-318-bestand van IenW.`;
+  } catch { $("#zoneInfo").textContent = "Onbekend"; }
+}
+
+$("#zoneFile").addEventListener("change", async (e) => {
+  const file = e.target.files[0];
+  e.target.value = "";
+  if (!file) return;
+  $("#zoneInfo").textContent = "Uploaden…";
+  try {
+    const res = await fetch("api/geozones", { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: file });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.error || `${res.status}`);
+    geozonesLoaded = false;
+    if (map.hasLayer(geozoneLayer)) await loadGeozones();
+    alert(`Zoneringsbestand bijgewerkt: ${body.count} zones. Telefoons halen het op bij hun volgende kaartopslag.`);
+  } catch (err) { alert("Bijwerken mislukt: " + err.message); }
+  loadZoneInfo();
+});
+
+async function loadGeozones() {
+  if (geozonesLoaded) return;
+  try {
+    const res = await fetch("api/geozones");
+    if (!res.ok) throw new Error(res.status === 404 ? "nog geen zoneringsbestand op de server (upload het links)" : `${res.status}`);
+    const set = await res.json();
+    geozoneLayer.clearLayers();
+    // Groot eerst, zodat kleine zones bovenop liggen en klikbaar blijven.
+    const sorted = [...set.zones].sort((a, b) => areaHa(b.polygons[0]) - areaHa(a.polygons[0]));
+    for (const z of sorted) {
+      const st = ZONE_STYLE[z.kind] ?? ZONE_STYLE.sensitive;
+      for (const ring of z.polygons) {
+        L.polygon(ring.map(p => [p.latitude, p.longitude]), {
+          bubblingMouseEvents: false, color: st.color, weight: 1.5, fillColor: st.color, fillOpacity: z.kind === "prohibited" ? 0.25 : 0.12,
+        }).bindPopup(`<b>${esc(z.name)}</b><br>
+          <span class="pill" style="background:${st.color}">${esc(ZONE_TYPE_NL[z.type] ?? z.type)}</span> <span class="muted">${esc(st.label)}</span>
+          ${z.message ? `<div style="margin-top:6px">${esc(z.message)}</div>` : ""}
+          <div class="muted" style="margin-top:6px">Hoogte: ${esc(z.lower)} – ${esc(z.upper)}${z.schedule ? `<br>Geldig: ${esc(z.schedule)}` : ""}<br>
+          Voorwaarden: <code>${esc(z.conditions)}</code> · zone ${esc(z.id)}</div>
+          <div class="muted" style="margin-top:6px">Bron: zoneringsbestand ${esc(set.provider || "IenW")}${set.validFrom ? ", geldig vanaf " + new Date(set.validFrom).toLocaleDateString("nl-NL", { timeZone: "UTC" }) : ""}. Controleer vóór de vlucht ook GoDrone (o.a. tijdelijke beperkingen).</div>`, { maxWidth: 360 })
+          .addTo(geozoneLayer);
+      }
+    }
+    geozonesLoaded = true;
+    $("#status").textContent = `Dronezones: ${set.zones.length} zones geladen`;
+  } catch (err) {
+    alert(`Dronezones niet beschikbaar: ${err.message}`);
+  }
+}
 
 // Kleur per soort zone (zelfde indeling als op luchtvaartkaarten).
 const AIRSPACE_STYLE = {
@@ -273,7 +347,7 @@ async function loadAirspaces() {
           bubblingMouseEvents: false, color: st.color, weight: 2, fillColor: st.color, fillOpacity: 0.12, dashArray: a.kind === "ctr" ? "6 4" : null,
         }).bindPopup(`<b>${esc(a.name)}</b><br>${esc(a.type)}${a.icaoClass ? " · klasse " + esc(a.icaoClass) : ""}<br>
           Van <b>${esc(a.lower)}</b> tot ${esc(a.upper)}
-          <div class="muted" style="margin-top:6px">Ter informatie. Natuurgebieden en tijdelijke beperkingen (NOTAM) staan hier niet in: check altijd GoDrone vóór de vlucht.</div>
+          <div class="muted" style="margin-top:6px">Luchtruim volgens openAIP, niet de officiële dronezones (zie laag "Dronezones (officieel)"). Check altijd GoDrone vóór de vlucht.</div>
           <div class="muted">${esc(set.attribution)} · ${new Date(set.fetchedAt).toLocaleDateString("nl-NL")}</div>`)
           .addTo(airspaceLayer);
       }
@@ -301,11 +375,16 @@ function initMap() {
   };
   // Luchtruim voor dronepiloten (openAIP, via de SPOOR-server).
   airspaceLayer = L.layerGroup();
+  geozoneLayer = L.layerGroup();
   L.control.layers({ "Topografisch": brt, "Luchtfoto": foto }, {
     "Sectoren": layers.segments, "Tracks": layers.tracks, "Waarnemingen": layers.clues, "Zoekers": layers.people,
-    "Luchtruim (drones)": airspaceLayer,
+    "Dronezones (officieel, IenW)": geozoneLayer,
+    "Luchtruim (openAIP)": airspaceLayer,
   }, { collapsed: true }).addTo(map);
-  map.on("overlayadd", (e) => { if (e.layer === airspaceLayer) loadAirspaces(); });
+  map.on("overlayadd", (e) => {
+    if (e.layer === airspaceLayer) loadAirspaces();
+    if (e.layer === geozoneLayer) loadGeozones();
+  });
   L.control.scale({ imperial: false }).addTo(map);
 }
 
@@ -543,6 +622,7 @@ async function start() {
   $("#app").classList.remove("hidden");
   if (!map) initMap();
   await loadServerInfo();
+  loadZoneInfo();
   setInterval(loadServerInfo, 30000);
   setTimeout(() => map.invalidateSize(), 50);
   await loadOps();

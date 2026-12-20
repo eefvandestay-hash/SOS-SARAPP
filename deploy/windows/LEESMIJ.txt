@@ -12,7 +12,11 @@ SPOOR-server - testen op je eigen pc
    https://abc-def-ghi.trycloudflare.com
    Dat vul je in de app in als serveradres.
 
-Luchtruim voor dronepiloten (openAIP)
+Officiele dronezones (IenW)
+- Upload het zoneringsbestand (ED318zoneringsbestand_....json) in het dashboard via
+  "Dronezones (officieel)" > "Zoneringsbestand bijwerken". Bij een nieuwe versie opnieuw doen.
+
+Luchtruim voor dronepiloten (openAIP, extra laag)
 - Maak een gratis account op www.openaip.net en maak onder je profiel een API-sleutel aan.
 - Zet die sleutel (alleen de sleutel, op een eigen regel) in het bestand
   data\openaip-key.txt en herstart start-spoor.bat.

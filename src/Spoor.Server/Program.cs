@@ -34,6 +34,14 @@ builder.Services.AddSingleton<AttachmentService>();
 builder.Services.AddSingleton<PublicUrlService>();
 builder.Services.AddSingleton<DroneZoneService>();
 builder.Services.AddSingleton<OpenAipService>();
+builder.Services.AddSingleton<GeoZoneService>();
+
+// Zones en overzichten zijn grote JSON-antwoorden: comprimeren scheelt veel op mobiele data.
+builder.Services.AddResponseCompression(o =>
+{
+    o.EnableForHttps = true;
+    o.MimeTypes = ["application/json", "text/html", "text/css", "application/javascript", "image/svg+xml"];
+});
 builder.Services.AddHttpClient();
 
 builder.Services.ConfigureHttpJsonOptions(o =>
@@ -66,6 +74,7 @@ builder.Services.Configure<ForwardedHeadersOptions>(o =>
 var app = builder.Build();
 
 app.UseForwardedHeaders();
+app.UseResponseCompression();
 app.UseRateLimiter();
 app.UseDefaultFiles();
 app.UseStaticFiles();
@@ -155,6 +164,34 @@ app.MapGet("/api/dronezones/info", async (double lat, double lon, DroneZoneServi
         ? Results.Problem("Zone-informatie niet beschikbaar (PDOK onbereikbaar?)", statusCode: 502)
         : Results.Content(json, "application/json");
 }).AddEndpointFilter(field);
+
+// ---------- Officiële dronezones (ED-318, IenW) ----------
+
+app.MapGet("/api/geozones", async (GeoZoneService zones, HttpContext ctx) =>
+{
+    var set = await zones.GetAsync();
+    if (set is null) return Results.Problem("Nog geen zoneringsbestand op de server. Upload het via het dashboard.", statusCode: 404);
+    ctx.Response.Headers.CacheControl = "public, max-age=3600";
+    return Results.Ok(set);
+});
+
+app.MapGet("/api/geozones/info", async (GeoZoneService zones) =>
+    Results.Ok(GeoZoneService.Summary(await zones.GetAsync()))).AddEndpointFilter(admin);
+
+app.MapPost("/api/geozones", async (HttpRequest req, GeoZoneService zones) =>
+{
+    using var reader = new StreamReader(req.Body);
+    string json = await reader.ReadToEndAsync();
+    try
+    {
+        var set = await zones.ReplaceAsync(json);
+        return Results.Ok(GeoZoneService.Summary(set));
+    }
+    catch (Exception ex) when (ex is FormatException or System.Text.Json.JsonException)
+    {
+        return Results.BadRequest(new { error = $"Geen geldig ED-318-zoneringsbestand: {ex.Message}" });
+    }
+}).AddEndpointFilter(admin);
 
 // ---------- Luchtruim (openAIP) ----------
 

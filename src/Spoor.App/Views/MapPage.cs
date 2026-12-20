@@ -45,6 +45,7 @@ public sealed class MapPage : ContentPage, IQueryAttributable
     private readonly AppSession _session;
     private readonly OfflineMapService _offline;
     private readonly AirspaceStore _airspaces;
+    private readonly GeoZoneStore _geozones;
     private readonly MemoryLayer _airspaceLayer = new("Luchtruim") { Style = null, Enabled = false };
     private bool _airspacesShown;
 
@@ -69,7 +70,7 @@ public sealed class MapPage : ContentPage, IQueryAttributable
     private CancellationTokenSource? _downloadCts;
 
     public MapPage(EntityStore store, TrackPointStore points, TrackRecorder recorder, AppSession session, OfflineMapService offline,
-        AirspaceStore airspaces)
+        AirspaceStore airspaces, GeoZoneStore geozones)
     {
         _store = store;
         _points = points;
@@ -85,6 +86,7 @@ public sealed class MapPage : ContentPage, IQueryAttributable
 
         // Luchtruim voor dronepiloten (openAIP via de SPOOR-server), standaard uit.
         _airspaces = airspaces;
+        _geozones = geozones;
         _map.Layers.Add(_airspaceLayer);
 
         _map.Layers.Add(_segmentLayer);
@@ -352,12 +354,25 @@ public sealed class MapPage : ContentPage, IQueryAttributable
             return;
         }
 
+        // Voorkeur: de officiële dronezones (IenW). Anders het luchtruim van openAIP.
+        var zones = await _geozones.GetAsync();
+        if (zones is { Zones.Count: > 0 })
+        {
+            _airspaceLayer.Features = zones.Zones.SelectMany(GeoZoneFeatures).ToList();
+            _airspaceLayer.Enabled = true;
+            _airspaceLayer.DataHasChanged();
+            _airspacesShown = true;
+            ShowStatus($"Officiële dronezones aan ({zones.Zones.Count}, geldig vanaf {zones.ValidFrom:dd-MM-yyyy}). " +
+                       "Rood = verboden, oranje = toestemming, blauw = vliegveld, paars = gevoelig, geel = beperkt. Check ook GoDrone.");
+            return;
+        }
+
         var set = await _airspaces.GetAsync();
         if (set is null || set.Items.Count == 0)
         {
             ShowStatus(_session.IsJoined
-                ? "Luchtruim niet beschikbaar (geen verbinding, of geen openAIP-sleutel op de server)."
-                : "Luchtruim is alleen beschikbaar als je bent aangemeld bij een server.");
+                ? "Dronezones niet beschikbaar (geen verbinding, of nog geen zoneringsbestand op de server)."
+                : "Dronezones zijn alleen beschikbaar als je bent aangemeld bij een server.");
             return;
         }
 
@@ -365,7 +380,39 @@ public sealed class MapPage : ContentPage, IQueryAttributable
         _airspaceLayer.Enabled = true;
         _airspaceLayer.DataHasChanged();
         _airspacesShown = true;
-        ShowStatus($"Luchtruim aan ({set.Items.Count} zones, {set.FetchedAt.ToLocalTime():dd-MM}). Alleen ter info: natuurgebieden en NOTAMs staan er niet in. Check altijd GoDrone vóór de vlucht.");
+        ShowStatus($"Luchtruim (openAIP) aan: {set.Items.Count} zones. Niet de officiële dronezones. Check altijd GoDrone vóór de vlucht.");
+    }
+
+    private static IEnumerable<IFeature> GeoZoneFeatures(GeoZone z)
+    {
+        var colour = z.Kind switch
+        {
+            "prohibited" => new MColor(213, 0, 0),
+            "authorization" => new MColor(255, 109, 0),
+            "airtraffic" => new MColor(41, 98, 255),
+            "limited" => new MColor(255, 171, 0),
+            _ => new MColor(170, 0, 255),
+        };
+        bool important = z.Kind is "prohibited" or "authorization";
+        foreach (var ring in z.Polygons.Where(r => r.Count >= 3))
+        {
+            var coords = ring.Append(ring[0]).Select(p => ToMercator(p.Latitude, p.Longitude)).ToArray();
+            var f = new GeometryFeature(new NtsPolygon(new NtsLinearRing(coords)));
+            f.Styles.Add(new VectorStyle
+            {
+                Fill = new MBrush(new MColor(colour.R, colour.G, colour.B, important ? 60 : 30)),
+                Outline = new MPen(colour, important ? 2 : 1),
+            });
+            // Alleen bij verboden/toestemming een naam: anders wordt de kaart onleesbaar (honderden kleine zones).
+            if (important)
+                f.Styles.Add(new LabelStyle
+                {
+                    Text = z.Name,
+                    ForeColor = White,
+                    BackColor = new MBrush(new MColor(colour.R, colour.G, colour.B, 200)),
+                });
+            yield return f;
+        }
     }
 
     private static IEnumerable<IFeature> AirspaceFeatures(Airspace a)
@@ -436,7 +483,8 @@ public sealed class MapPage : ContentPage, IQueryAttributable
 
         // Achtergrondkaart en (met server) dronezones samen opslaan.
         var stores = new List<TileStore> { _offline.Brt };
-        // Luchtruim ook meteen bewaren (klein bestand).
+        // Dronezones en luchtruim ook meteen bewaren voor gebruik zonder bereik.
+        _ = _geozones.GetAsync(preferFresh: true);
         _ = _airspaces.GetAsync(preferFresh: true);
 
         int missing = stores.Sum(st => st.CountMissing(area));
