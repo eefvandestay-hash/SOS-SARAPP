@@ -1,0 +1,113 @@
+# Test de server (met echte SQLite-opslag) en bouwt het Docker-image.
+# Het image komt in GitHub Packages: ghcr.io/<eigenaar>/<repo>/spoor-server:latest
+name: Server-build
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/Spoor.Core/**'
+      - 'src/Spoor.Server/**'
+      - 'tests/Spoor.Server.Tests/**'
+      - 'deploy/windows/**'
+      - '.github/workflows/server.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write   # voor de release met het Windows-testpakket
+  packages: write
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+
+      - name: Server en tests bouwen
+        run: |
+          dotnet build src/Spoor.Server/Spoor.Server.csproj -c Release
+          dotnet build tests/Spoor.Server.Tests/Spoor.Server.Tests.csproj -c Release
+
+      - name: End-to-end tests (geheugenopslag)
+        run: dotnet tests/Spoor.Server.Tests/bin/Release/net10.0/Spoor.Server.Tests.dll src/Spoor.Server/bin/Release/net10.0/Spoor.Server.dll
+
+      - name: End-to-end tests (SQLite-opslag, zoals in productie)
+        env:
+          SPOOR_TEST_STORE: sqlite
+        run: dotnet tests/Spoor.Server.Tests/bin/Release/net10.0/Spoor.Server.Tests.dll src/Spoor.Server/bin/Release/net10.0/Spoor.Server.dll
+
+  # Docker-image voor een vaste server (VPS/Azure).
+  image:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Inloggen bij GitHub Packages
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Image-naam (kleine letters)
+        id: name
+        run: echo "image=ghcr.io/${GITHUB_REPOSITORY,,}/spoor-server" >> "$GITHUB_OUTPUT"
+
+      - name: Docker-image bouwen en publiceren
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: src/Spoor.Server/Dockerfile
+          push: true
+          tags: |
+            ${{ steps.name.outputs.image }}:latest
+            ${{ steps.name.outputs.image }}:${{ github.run_number }}
+
+  # Kant-en-klaar testpakket voor Windows: uitpakken en start-spoor.bat dubbelklikken.
+  windows-package:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Server publiceren voor Windows (zelfstandig, geen .NET-installatie nodig)
+        run: >
+          dotnet publish src/Spoor.Server/Spoor.Server.csproj -c Release -r win-x64 --self-contained true
+          -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
+          -o out/SPOOR-server
+
+      - name: Startscript erbij en inpakken
+        run: |
+          cp deploy/windows/start-spoor.bat deploy/windows/LEESMIJ.txt out/SPOOR-server/
+          rm -f out/SPOOR-server/*.pdb
+          cd out && zip -r "../SPOOR-server-windows-${{ github.run_number }}.zip" SPOOR-server
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: SPOOR-server-windows
+          path: SPOOR-server-windows-*.zip
+
+      - name: Release met download maken
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "server-${{ github.run_number }}" SPOOR-server-windows-*.zip \
+            --title "SPOOR-server ${{ github.run_number }} (Windows-testpakket)" \
+            --notes "Uitpakken en start-spoor.bat dubbelklikken. Zie LEESMIJ.txt in de zip."
