@@ -30,6 +30,7 @@ var psi = new ProcessStartInfo("dotnet", $"\"{serverDll}\" --urls http://127.0.0
 };
 psi.Environment["SPOOR_DATA"] = dataDir;
 psi.Environment["SPOOR_ADMIN_PASSWORD"] = adminPassword;
+psi.Environment["SPOOR_PUBLIC_URL"] = "https://spoor.test";
 psi.Environment["SPOOR_STORE"] = Environment.GetEnvironmentVariable("SPOOR_TEST_STORE") ?? "memory";
 using var server = external ? Process.GetCurrentProcess() : Process.Start(psi)!;
 var serverLog = new System.Text.StringBuilder();
@@ -68,6 +69,22 @@ try
     var ops = await adminHttp.GetFromJsonAsync<List<OperationSummary>>("api/operations", SpoorJson.Options);
     var op = ops!.Single(o => o.Id == created!.Id);
     Check("actie aangemaakt met 6-cijferige code", op.JoinCode is { Length: 6 }, op.JoinCode);
+
+    // ---------- QR-code ----------
+    Console.WriteLine("QR-aanmelden");
+    if (!external)
+    {
+        var info = await adminHttp.GetFromJsonAsync<System.Text.Json.JsonElement>("api/server-info");
+        Check("publiek serveradres bekend", info.GetProperty("publicUrl").GetString() == "https://spoor.test");
+    }
+    var page = await NewHttp().GetAsync($"j/{op.JoinCode}");
+    string html = await page.Content.ReadAsStringAsync();
+    Check("QR-pagina opent zonder inloggen", page.IsSuccessStatusCode && page.Content.Headers.ContentType?.MediaType == "text/html");
+    var expectedServer = external ? baseUri.ToString().TrimEnd('/') : "https://spoor.test";
+    Check("QR-pagina bevat app-link met server en code",
+        html.Contains(System.Net.WebUtility.HtmlEncode(new JoinLink(expectedServer, op.JoinCode!).ToAppUri())), expectedServer);
+    Check("QR-pagina toont code", html.Contains($"{op.JoinCode![..3]} {op.JoinCode[3..]}"));
+    Check("ongeldige QR-link geeft 404", (await NewHttp().GetAsync("j/12345")).StatusCode == HttpStatusCode.NotFound);
 
     // ---------- Telefoons aanmelden ----------
     Console.WriteLine("Aanmelden");

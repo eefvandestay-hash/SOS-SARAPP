@@ -116,6 +116,17 @@ int count = WebMercatorTiles.CountTiles(area, 12, 17);
 Check("telling = opsomming", count == WebMercatorTiles.TilesFor(area, 12, 17).Count(), $"{count}");
 Check("klein gebied: weinig tegels (< 100)", count is > 6 and < 100, $"{count}");
 
+Console.WriteLine("Aanmeldlinks (QR)");
+JoinLink? jl;
+Check("https-link uit QR", JoinLink.TryParse("https://abc-def.trycloudflare.com/j/083563", out jl)
+    && jl!.ServerUrl == "https://abc-def.trycloudflare.com" && jl.Code == "083563", jl?.ToString());
+Check("app-link", JoinLink.TryParse("spoor://join?server=https%3A%2F%2Fspoor.sosdroneteam.nl&code=123456", out jl)
+    && jl!.ServerUrl == "https://spoor.sosdroneteam.nl" && jl.Code == "123456", jl?.ToString());
+Check("server in submap", JoinLink.TryParse("https://host.nl/spoor/j/111222", out jl) && jl!.ServerUrl == "https://host.nl/spoor");
+Check("heen en terug", JoinLink.TryParse(new JoinLink("https://x.nl", "654321").ToAppUri(), out jl) && jl!.Code == "654321" && jl.ServerUrl == "https://x.nl");
+Check("verkeerde code geweigerd", !JoinLink.TryParse("https://x.nl/j/12345", out _));
+Check("andere link geweigerd", !JoinLink.TryParse("https://x.nl/iets/anders", out _) && !JoinLink.TryParse("ftp://x.nl/j/123456", out _) && !JoinLink.TryParse("geen link", out _));
+
 Console.WriteLine();
 Console.WriteLine($"{passed} geslaagd, {failed} mislukt");
 return failed == 0 ? 0 : 1;

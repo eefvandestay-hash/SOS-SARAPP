@@ -17,6 +17,8 @@ if not exist cloudflared.exe (
 )
 
 rem Server starten (alleen bereikbaar op deze pc; de tunnel maakt hem bereikbaar voor telefoons).
+rem De server vraagt het tunneladres op bij cloudflared, zodat de QR-code in het dashboard klopt.
+set SPOOR_CLOUDFLARED_METRICS=http://127.0.0.1:5081
 start "SPOOR-server" Spoor.Server.exe --urls http://localhost:5080
 timeout /t 4 /nobreak >nul
 
@@ -32,4 +34,4 @@ echo  Sluit dit venster om de tunnel te stoppen.
 echo ================================================================
 echo.
 start "" http://localhost:5080
-cloudflared.exe tunnel --no-autoupdate --url http://localhost:5080
+cloudflared.exe tunnel --no-autoupdate --metrics 127.0.0.1:5081 --url http://localhost:5080
