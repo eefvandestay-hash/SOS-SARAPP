@@ -12,5 +12,6 @@ public partial class AppShell : Shell
         Routing.RegisterRoute(nameof(MapPage), typeof(MapPage));
         Routing.RegisterRoute(nameof(JoinPage), typeof(JoinPage));
         Routing.RegisterRoute(nameof(DebriefPage), typeof(DebriefPage));
+        Routing.RegisterRoute(nameof(CheckPointsPage), typeof(CheckPointsPage));
     }
 }

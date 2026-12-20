@@ -167,6 +167,46 @@ if (File.Exists(realFile))
         .All(p => p.Latitude is > 50.0 and < 54.5 && p.Longitude is > 2.5 and < 7.6));
 }
 
+Console.WriteLine("Zone op punt / richting");
+var zsetQ = Ed318.Parse(mini, DateTimeOffset.UtcNow);
+Check("punt in cirkelzone gevonden", ZoneQuery.At(zsetQ, new(53.4517, 5.6772)).Count == 1);
+Check("punt erbuiten: geen zone", ZoneQuery.At(zsetQ, new(52.0, 5.0)).Count == 0);
+Check("richting naar het oosten ≈ 90° (O)", Near(ZoneQuery.BearingDegrees(new(52, 5), new(52, 5.1)), 90, 0.1) && ZoneQuery.CompassText(90) == "O");
+Check("richting zuidwest = ZW", ZoneQuery.CompassText(ZoneQuery.BearingDegrees(new(52, 5), new(51.9, 4.85))) == "ZW");
+if (File.Exists(realFile))
+{
+    var realQ = Ed318.Parse(File.ReadAllText(realFile), DateTimeOffset.UtcNow);
+    var atSchiphol = ZoneQuery.At(realQ, new(52.3105, 4.7683));
+    Check("echt bestand: Schiphol-baan ligt in een zone", atSchiphol.Any(z => z.Name.Contains("Schiphol", StringComparison.OrdinalIgnoreCase)), string.Join(" | ", atSchiphol.Select(z => z.Name)));
+    var atNorthSea = ZoneQuery.At(realQ, new(52.6, 3.5));
+    Check("echt bestand: midden op de Noordzee geen zone", atNorthSea.Count == 0, string.Join(" | ", atNorthSea.Select(z => z.Name)));
+}
+
+Console.WriteLine("Kleurscan-import");
+string gpx = """
+<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="Kleurscan" xmlns="http://www.topografix.com/GPX/1/1">
+  <wpt lat="52.2241" lon="5.8512"><name>Treffer 1 #C62828</name><desc>score 87% DJI_0042.JPG</desc></wpt>
+  <wpt lat="52.2250" lon="5.8530"><name>Treffer 2</name><desc>kleur #1e88e5 zekerheid 0.6</desc></wpt>
+</gpx>
+""";
+var g = CheckPointImport.Parse("treffers.gpx", gpx);
+Check("GPX: 2 treffers", g.Count == 2);
+Check("  kleur en score herkend", g[0].ColourHex == "#C62828" && Near(g[0].Score ?? 0, 0.87, 1e-9) && g[1].ColourHex == "#1E88E5" && Near(g[1].Score ?? 0, 0.6, 1e-9), $"{g[0].ColourHex} {g[0].Score} {g[1].ColourHex} {g[1].Score}");
+string kml = """
+<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2"><Document>
+ <Placemark><name>Rood</name><description><![CDATA[<b>Kleur</b> #FF0000]]></description><Point><coordinates>5.8512,52.2241,0</coordinates></Point></Placemark>
+</Document></kml>
+""";
+var k = CheckPointImport.Parse("export.kml", kml);
+Check("KML: lon,lat goed om", k.Count == 1 && Near(k[0].Latitude, 52.2241, 1e-9) && Near(k[0].Longitude, 5.8512, 1e-9) && k[0].ColourHex == "#FF0000");
+var csv = CheckPointImport.Parse("t.csv", "naam;lat;lon;kleur;score\nA;52,2241;5,8512;c62828;87\nB;52.2250;5.8530;#1E88E5;0.5\n");
+Check("CSV met ; en komma-decimalen", csv.Count == 2 && Near(csv[0].Latitude, 52.2241, 1e-9) && csv[0].ColourHex == "#C62828" && Near(csv[0].Score ?? 0, 0.87, 1e-9));
+var js = CheckPointImport.Parse("t.json", "[{\"latitude\":52.1,\"longitude\":5.9,\"colourHex\":\"#00FF00\",\"score\":0.9}]");
+Check("JSON-lijst", js.Count == 1 && js[0].ColourHex == "#00FF00");
+Check("ongeldige punten (0,0) genegeerd", CheckPointImport.Parse("x.csv", "lat,lon\n0,0\n52,5\n").Count == 1);
+
 Console.WriteLine();
 Console.WriteLine($"{passed} geslaagd, {failed} mislukt");
 return failed == 0 ? 0 : 1;

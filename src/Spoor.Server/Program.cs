@@ -35,6 +35,7 @@ builder.Services.AddSingleton<PublicUrlService>();
 builder.Services.AddSingleton<DroneZoneService>();
 builder.Services.AddSingleton<OpenAipService>();
 builder.Services.AddSingleton<GeoZoneService>();
+builder.Services.AddSingleton<CheckPointService>();
 
 // Zones en overzichten zijn grote JSON-antwoorden: comprimeren scheelt veel op mobiele data.
 builder.Services.AddResponseCompression(o =>
@@ -220,6 +221,33 @@ app.MapPost("/api/operations", async (CreateOperationRequest req, OperationServi
 
 app.MapGet("/api/operations/{id:guid}/overview", async (Guid id, OperationService ops) =>
     await ops.OverviewAsync(id) is { } o ? Results.Ok(o) : Results.NotFound()).AddEndpointFilter(admin);
+
+// ---------- Te controleren punten (Kleurscan) ----------
+
+// Rechtstreeks vanuit Kleurscan (JSON-lijst van treffers).
+app.MapPost("/api/operations/{id:guid}/checkpoints", async (Guid id, List<CheckPointInput> items, CheckPointService cps, ISyncStore st) =>
+{
+    if (await st.GetAsync(id) is null) return Results.NotFound();
+    return Results.Ok(await cps.CreateAsync(id, items, "Kleurscan"));
+}).AddEndpointFilter(admin);
+
+// Bestand uit het dashboard (GPX, KML, CSV of JSON export van Kleurscan).
+app.MapPost("/api/operations/{id:guid}/checkpoints/import", async (Guid id, string? name, HttpRequest req, CheckPointService cps, ISyncStore st) =>
+{
+    if (await st.GetAsync(id) is null) return Results.NotFound();
+    using var reader = new StreamReader(req.Body);
+    string content = await reader.ReadToEndAsync();
+    IReadOnlyList<CheckPointInput> items;
+    try { items = CheckPointImport.Parse(name ?? "import", content); }
+    catch (Exception ex) { return Results.BadRequest(new { error = $"Bestand niet te lezen: {ex.Message}" }); }
+    if (items.Count == 0) return Results.BadRequest(new { error = "Geen punten met coördinaten gevonden in het bestand." });
+    return Results.Ok(await cps.CreateAsync(id, items, $"Import {name}"));
+}).AddEndpointFilter(admin);
+
+// Status teruglezen (voor Kleurscan: welke treffers zijn gecontroleerd?).
+app.MapGet("/api/operations/{id:guid}/checkpoints", async (Guid id, ISyncStore st) =>
+    Results.Ok((await st.ListAsync(nameof(CheckPoint), id)).Where(r => !r.IsDeleted)
+        .Select(r => SpoorJson.Deserialize<CheckPoint>(r.Json)).OrderBy(c => c.Code))).AddEndpointFilter(admin);
 
 app.MapPost("/api/operations/{id:guid}/joincode", async (Guid id, OperationService ops) =>
     Results.Ok(new { code = await ops.RotateJoinCodeAsync(id) })).AddEndpointFilter(admin);

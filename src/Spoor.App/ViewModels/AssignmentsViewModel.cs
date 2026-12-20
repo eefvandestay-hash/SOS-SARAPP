@@ -29,10 +29,11 @@ public partial class AssignmentsViewModel : ObservableObject
     private readonly LocalDatabase database;
     private readonly SyncEngine sync;
     private readonly DeepLinkService deepLinks;
+    private readonly CheckPointTasks checkPoints;
     private bool _navigatingToJoin;
 
     public AssignmentsViewModel(EntityStore store, AppSession session, DemoSeeder seeder, TrackRecorder recorder,
-        LocalDatabase database, SyncEngine sync, DeepLinkService deepLinks)
+        LocalDatabase database, SyncEngine sync, DeepLinkService deepLinks, CheckPointTasks checkPoints)
     {
         this.deepLinks = deepLinks;
         // QR-code gescand terwijl de app al open is: naar het aanmeldscherm (dat vult alles in).
@@ -46,6 +47,7 @@ public partial class AssignmentsViewModel : ObservableObject
         this.recorder = recorder;
         this.database = database;
         this.sync = sync;
+        this.checkPoints = checkPoints;
 
         sync.StatusChanged += (_, s) => MainThread.BeginInvokeOnMainThread(() => ShowStatus(s));
         sync.DataPulled += (_, _) => MainThread.BeginInvokeOnMainThread(async () => await ReloadListAsync());
@@ -115,6 +117,9 @@ public partial class AssignmentsViewModel : ObservableObject
                     _ => 2,
                 })
                 .ThenBy(a => a.Code);
+
+            int openPoints = await checkPoints.OpenCountAsync(opId);
+            CheckPointsText = openPoints > 0 ? $"Punten ({openPoints})" : "Punten";
 
             Items.Clear();
             foreach (var a in assignments)
@@ -217,6 +222,13 @@ public partial class AssignmentsViewModel : ObservableObject
 
     [RelayCommand]
     private Task OpenMapAsync() => Shell.Current.GoToAsync(nameof(MapPage));
+
+    /// <summary>"Punten" of "Punten (3)" als er nog kleurtreffers te controleren zijn.</summary>
+    [ObservableProperty]
+    private string checkPointsText = "Punten";
+
+    [RelayCommand]
+    private Task OpenCheckPointsAsync() => Shell.Current.GoToAsync(nameof(CheckPointsPage));
 
     [RelayCommand]
     private Task OpenAsync(AssignmentItem item) =>

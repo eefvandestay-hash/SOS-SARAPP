@@ -10,7 +10,7 @@ const EMPTY_GUID = "00000000-0000-0000-0000-000000000000";
 
 const ENTITY = {
   Segment: "Segment", Team: "Team", TeamMembership: "TeamMembership",
-  Assignment: "Assignment", Clue: "Clue", LogEntry: "LogEntry",
+  Assignment: "Assignment", Clue: "Clue", LogEntry: "LogEntry", CheckPoint: "CheckPoint",
 };
 
 /** Eén of meer records opslaan. Geeft per record het resultaat; gooit bij weigering. */
@@ -332,6 +332,25 @@ const actions = {
     });
   },
 
+  async "check-team"(id, el) {
+    el.blur();
+    const c = find("checkPoints", id);
+    const teamId = el.value || null;
+    const team = teamId ? find("teams", teamId) : null;
+    await run(() => save([{ type: ENTITY.CheckPoint, ...edit(c, { assignedTeamId: teamId, status: teamId ? (c.status === "Open" ? "Assigned" : c.status) : "Open" }) },
+      log(`Controlepunt ${c.code} ${team ? "naar " + team.callsign : "zonder team"}`, { type: ENTITY.CheckPoint, id: c.id })]));
+  },
+
+  async "check-dismiss"(id) {
+    const c = find("checkPoints", id);
+    const data = await ask(`Controlepunt ${c.code} laten vervallen?`, [
+      { name: "reason", label: "Reden (optioneel)", value: "", placeholder: "Bijv. dubbel, rode auto op parkeerplaats" },
+    ], "Vervalt");
+    if (!data) return;
+    await run(() => save([{ type: ENTITY.CheckPoint, ...edit(c, { status: "Dismissed", resultNotes: data.reason?.trim() || null }) },
+      log(`Controlepunt ${c.code} vervallen${data.reason?.trim() ? ": " + data.reason.trim() : ""}`, { type: ENTITY.CheckPoint, id: c.id })]));
+  },
+
   async "clue-status"(id, el) {
     el.blur();
     const c = find("clues", id);
@@ -345,6 +364,20 @@ document.addEventListener("click", (e) => {
   const btn = e.target.closest("button[data-act]");
   if (btn && actions[btn.dataset.act]) { e.preventDefault(); actions[btn.dataset.act](btn.dataset.id || null, btn); }
 });
+// Kleurscan-export importeren (GPX/KML/CSV/JSON).
+document.addEventListener("change", async (e) => {
+  if (e.target.id !== "checkFile" || !e.target.files.length) return;
+  const file = e.target.files[0];
+  e.target.value = "";
+  await run(async () => {
+    const res = await api(`api/operations/${currentOp}/checkpoints/import?name=${encodeURIComponent(file.name)}`,
+      { method: "POST", body: await file.text(), headers: { "Content-Type": "text/plain" } });
+    alert(`${res.created} punt(en) toegevoegd, waarvan ${res.assignedToTeam} direct aan een team gegeven.` +
+      (res.skipped ? `\n${res.skipped} dubbel of ongeldig overgeslagen.` : "") +
+      (res.created - res.assignedToTeam > 0 ? `\n\nPunten zonder team: kies in het tabblad Punten een team.` : ""));
+  });
+});
+
 document.addEventListener("change", (e) => {
   const sel = e.target.closest("select[data-act]");
   if (sel && actions[sel.dataset.act]) actions[sel.dataset.act](sel.dataset.id, sel);

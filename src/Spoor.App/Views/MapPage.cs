@@ -55,6 +55,11 @@ public sealed class MapPage : ContentPage, IQueryAttributable
     private readonly MemoryLayer _trackLayer = new("Tracks") { Style = null };
     private readonly MemoryLayer _clueLayer = new("Waarnemingen") { Style = null };
     private readonly MemoryLayer _meLayer = new("Ik") { Style = null };
+    private readonly MemoryLayer _checkPointLayer = new("Controlepunten") { Style = null };
+    private GeoZoneSet? _shownZones;
+    private Guid? _focusCheckPointId;
+    private readonly Label _crosshair;
+    private readonly Button _zoneInfoButton;
 
     private readonly Label _status = new() { FontSize = 13, TextColor = Colors.White };
     private readonly Border _statusBorder;
@@ -92,6 +97,7 @@ public sealed class MapPage : ContentPage, IQueryAttributable
         _map.Layers.Add(_segmentLayer);
         _map.Layers.Add(_trackLayer);
         _map.Layers.Add(_clueLayer);
+        _map.Layers.Add(_checkPointLayer);
         _map.Layers.Add(_meLayer);
         _map.Navigator.RotationLock = true;
         _mapControl.Map = _map;
@@ -117,6 +123,21 @@ public sealed class MapPage : ContentPage, IQueryAttributable
         buttons.Add(droneButton, 2);
         buttons.Add(_downloadButton, 3);
 
+        // Zone-info: kaart schuiven tot het kruisje op de plek staat, dan "Wat geldt hier?".
+        _zoneInfoButton = MakeButton("Wat geldt hier?", async (_, _) => await ShowZonesAtCrosshairAsync());
+        _zoneInfoButton.BackgroundColor = Color.FromArgb("#D50000");
+        _zoneInfoButton.IsVisible = false;
+        _crosshair = new Label
+        {
+            Text = "✛",
+            FontSize = 40,
+            TextColor = Color.FromArgb("#D50000"),
+            HorizontalOptions = LayoutOptions.Center,
+            VerticalOptions = LayoutOptions.Center,
+            InputTransparent = true,
+            IsVisible = false,
+        };
+
         _statusBorder = new Border
         {
             BackgroundColor = Color.FromArgb("#CC1B1F24"),
@@ -130,7 +151,7 @@ public sealed class MapPage : ContentPage, IQueryAttributable
             Padding = new Thickness(12),
             Spacing = 8,
             VerticalOptions = LayoutOptions.End,
-            Children = { _statusBorder, buttons },
+            Children = { _statusBorder, _zoneInfoButton, buttons },
         };
 
         var attribution = new Label
@@ -145,7 +166,7 @@ public sealed class MapPage : ContentPage, IQueryAttributable
             Margin = new Thickness(0, 4, 4, 0),
         };
 
-        Content = new Grid { Children = { _mapControl, attribution, overlay } };
+        Content = new Grid { Children = { _mapControl, _crosshair, attribution, overlay } };
     }
 
     // ---------- Navigatie ----------
@@ -154,6 +175,8 @@ public sealed class MapPage : ContentPage, IQueryAttributable
     {
         if (query.TryGetValue("assignmentId", out var raw) && Guid.TryParse(raw?.ToString(), out var id))
             _assignmentId = id;
+        if (query.TryGetValue("checkPointId", out var cpRaw) && Guid.TryParse(cpRaw?.ToString(), out var cpId))
+            _focusCheckPointId = cpId;
     }
 
     protected override async void OnAppearing()
@@ -191,6 +214,12 @@ public sealed class MapPage : ContentPage, IQueryAttributable
         _clueLayer.Features = clues.Select(ClueFeature).ToList();
         _clueLayer.DataHasChanged();
 
+        // Te controleren punten (kleurtreffers): alleen die nog open staan of door ons zijn gedaan.
+        var checkPoints = (await _store.ListAsync<CheckPoint>(_operationId))
+            .Where(c => c.Status != CheckPointStatus.Dismissed).ToList();
+        _checkPointLayer.Features = checkPoints.Select(CheckPointFeature).ToList();
+        _checkPointLayer.DataHasChanged();
+
         await RefreshTracksAsync();
         await RefreshMeAsync(requestFix: true);
 
@@ -199,7 +228,13 @@ public sealed class MapPage : ContentPage, IQueryAttributable
         var focusBounds = GeoBounds.Around(focus);
         _areaBounds = GeoBounds.Around(segments.SelectMany(s => s.Boundary))?.Expand(500);
 
-        if (focusBounds is { } fb)
+        if (_focusCheckPointId is { } fid && checkPoints.FirstOrDefault(c => c.Id == fid) is { } focusCp)
+        {
+            Title = $"Kaart · {focusCp.Code}";
+            _homeBox = ToMercatorBox(GeoBounds.Around([focusCp.Position])!.Value.Expand(150));
+            ZoomToArea();
+        }
+        else if (focusBounds is { } fb)
         {
             _homeBox = ToMercatorBox(fb.Expand(80));
             ZoomToArea();
@@ -313,6 +348,32 @@ public sealed class MapPage : ContentPage, IQueryAttributable
         return f;
     }
 
+    private static IFeature CheckPointFeature(CheckPoint c)
+    {
+        var (x, y) = SphericalMercator.FromLonLat(c.Position.Longitude, c.Position.Latitude);
+        var f = new PointFeature(x, y);
+        bool done = CheckPointTasks.IsDone(c);
+        var fill = c.MatchedColourHex is { Length: 7 } hex && !done ? FromHex(hex) : Grey;
+        f.Styles.Add(new SymbolStyle
+        {
+            SymbolType = Mapsui.Styles.SymbolType.Rectangle,
+            SymbolScale = 0.6,
+            Fill = new MBrush(fill),
+            Outline = new MPen(done ? White : Dark, 3),
+        });
+        f.Styles.Add(new LabelStyle
+        {
+            Text = done ? $"{c.Code} ✓" : c.Code,
+            ForeColor = White,
+            BackColor = new MBrush(done ? Grey : new MColor(245, 124, 0)),
+            Offset = new MOffset(0, -22),
+        });
+        return f;
+    }
+
+    private static MColor FromHex(string hex) =>
+        new(Convert.ToInt32(hex[1..3], 16), Convert.ToInt32(hex[3..5], 16), Convert.ToInt32(hex[5..7], 16));
+
     private static NtsCoordinate ToMercator(double lat, double lon)
     {
         var (x, y) = SphericalMercator.FromLonLat(lon, lat);
@@ -350,6 +411,8 @@ public sealed class MapPage : ContentPage, IQueryAttributable
             _airspacesShown = false;
             _airspaceLayer.Enabled = false;
             _airspaceLayer.DataHasChanged();
+            _shownZones = null;
+            _crosshair.IsVisible = _zoneInfoButton.IsVisible = false;
             ShowStatus("Luchtruim uit.");
             return;
         }
@@ -362,6 +425,8 @@ public sealed class MapPage : ContentPage, IQueryAttributable
             _airspaceLayer.Enabled = true;
             _airspaceLayer.DataHasChanged();
             _airspacesShown = true;
+            _shownZones = zones;
+            _crosshair.IsVisible = _zoneInfoButton.IsVisible = true;
             ShowStatus($"Officiële dronezones aan ({zones.Zones.Count}, geldig vanaf {zones.ValidFrom:dd-MM-yyyy}). " +
                        "Rood = verboden, oranje = toestemming, blauw = vliegveld, paars = gevoelig, geel = beperkt. Check ook GoDrone.");
             return;
@@ -381,6 +446,22 @@ public sealed class MapPage : ContentPage, IQueryAttributable
         _airspaceLayer.DataHasChanged();
         _airspacesShown = true;
         ShowStatus($"Luchtruim (openAIP) aan: {set.Items.Count} zones. Niet de officiële dronezones. Check altijd GoDrone vóór de vlucht.");
+    }
+
+    /// <summary>Welke officiële dronezones gelden onder het kruisje (midden van de kaart)?</summary>
+    private async Task ShowZonesAtCrosshairAsync()
+    {
+        if (_shownZones is null) return;
+        var viewport = _map.Navigator.Viewport;
+        var (lon, lat) = SphericalMercator.ToLonLat(viewport.CenterX, viewport.CenterY);
+        var point = new GeoPosition(lat, lon);
+        var zones = ZoneQuery.At(_shownZones, point);
+
+        string where = _me is { } me ? $" ({CheckPointTasks.DistanceText(me, point)} van jou)" : "";
+        await DisplayAlertAsync(
+            zones.Count == 0 ? "Geen dronezone" : zones.Count == 1 ? zones[0].Name : $"{zones.Count} dronezones",
+            $"{lat:0.00000}, {lon:0.00000}{where}\n\n{ZoneQuery.DescribeAll(zones)}\n\nBron: {_shownZones.Provider}, geldig vanaf {_shownZones.ValidFrom:dd-MM-yyyy}. Controleer vóór de vlucht ook GoDrone.",
+            "OK");
     }
 
     private static IEnumerable<IFeature> GeoZoneFeatures(GeoZone z)

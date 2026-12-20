@@ -46,6 +46,7 @@ public static class MauiProgram
         builder.Services.AddSingleton<TrackRecorder>();
         builder.Services.AddSingleton<MediaStore>();
         builder.Services.AddSingleton<ClueService>();
+        builder.Services.AddSingleton<CheckPointTasks>();
         builder.Services.AddSingleton<OfflineMapService>();
         builder.Services.AddSingleton<AirspaceStore>();
         builder.Services.AddSingleton<GeoZoneStore>();
@@ -64,6 +65,7 @@ public static class MauiProgram
         builder.Services.AddTransient<ClueReportViewModel>();
         builder.Services.AddTransient<ClueReportPage>();
         builder.Services.AddTransient<MapPage>();
+        builder.Services.AddTransient<CheckPointsPage>();
         builder.Services.AddTransient<JoinViewModel>();
         builder.Services.AddTransient<JoinPage>();
         builder.Services.AddTransient<DebriefViewModel>();

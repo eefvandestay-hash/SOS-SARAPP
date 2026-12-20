@@ -49,3 +49,13 @@ Het image staat in GitHub Packages. Dat pakket is standaard **privé**: maak het
 dotnet run --project src/Spoor.Server            # http://localhost:5000, wachtwoord staat in de console
 dotnet build tests/Spoor.Server.Tests && dotnet tests/Spoor.Server.Tests/bin/Debug/net10.0/Spoor.Server.Tests.dll src/Spoor.Server/bin/Debug/net10.0/Spoor.Server.dll
 ```
+
+## Kleurscan: te controleren punten
+
+Kleurtreffers worden te controleren punten (K-001 …) en gaan automatisch naar het team van de sector of naar het dichtstbijzijnde team. Zie `integrations/kleurscan/LEESMIJ.md`.
+
+| Methode | Pad | Wie |
+|---|---|---|
+| POST | `/api/operations/{id}/checkpoints` | admin: JSON-lijst met treffers (Kleurscan rechtstreeks) |
+| POST | `/api/operations/{id}/checkpoints/import?name=…` | admin: GPX/KML/CSV/JSON-bestand als body (dashboard) |
+| GET | `/api/operations/{id}/checkpoints` | admin: alle punten met status |

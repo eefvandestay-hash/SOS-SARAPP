@@ -34,7 +34,8 @@
   header .spacer { flex: 1; }
   #sidebar { background: var(--dark2); border-right: 1px solid var(--line); overflow: auto; padding: 12px; display: grid; gap: 12px; align-content: start; }
   #map { height: 100%; }
-  #panel { background: var(--dark2); border-left: 1px solid var(--line); display: grid; grid-template-rows: auto auto 1fr; min-height: 0; }
+  #panel { background: var(--dark2); border-left: 1px solid var(--line); display: grid; grid-template-rows: auto auto 1fr; grid-template-columns: minmax(0, 1fr); min-height: 0; min-width: 0; overflow: hidden; }
+  #panel > *, #joinbox > * { min-width: 0; }
 
   .card { background: var(--card); border-radius: 10px; padding: 12px; }
   .op { padding: 10px; border-radius: 8px; cursor: pointer; border: 1px solid transparent; }
@@ -50,12 +51,16 @@
   #qr svg { width: 96px; height: 96px; }
 
   .tabs { display: flex; border-bottom: 1px solid var(--line); }
-  .tabs button { flex: 1; background: none; border-radius: 0; color: var(--muted); padding: 10px 4px; border-bottom: 2px solid transparent; }
+  .tabs button { flex: 1 1 auto; background: none; border-radius: 0; color: var(--muted); padding: 10px 3px; font-size: 13px; white-space: nowrap; border-bottom: 2px solid transparent; }
   .tabs button.active { color: var(--text); border-bottom-color: var(--orange); }
   .tab { overflow: auto; padding: 10px 12px; min-height: 0; }
   .item { padding: 9px 0; border-bottom: 1px solid var(--line); }
   .item:last-child { border-bottom: 0; }
   .item .head { display: flex; justify-content: space-between; gap: 8px; font-weight: 600; }
+  .cp-icon { width: 14px; height: 14px; border: 2px solid #1b1f24; box-shadow: 0 0 0 2px #fff; }
+  .cp-icon.done { border-color: #fff; }
+  .cp-swatch { display: inline-block; width: 12px; height: 12px; margin-right: 6px; vertical-align: -1px; border: 1px solid #0003; }
+  .button-like { cursor: pointer; padding: 4px 10px; border-radius: 8px; background: var(--primary, #1e88e5); color: #fff; font-weight: 600; font-size: 12px; }
   .pill { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 20px; color: #fff; white-space: nowrap; }
   .thumbs { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
   .thumbs img { width: 72px; height: 72px; object-fit: cover; border-radius: 6px; cursor: zoom-in; }
@@ -155,12 +160,14 @@
       <button data-tab="tAssignments" class="active">Opdrachten</button>
       <button data-tab="tTeams">Teams</button>
       <button data-tab="tClues">Waarnemingen</button>
+      <button data-tab="tChecks" title="Te controleren punten (kleurtreffers uit Kleurscan)">Punten</button>
       <button data-tab="tLog">Logboek</button>
     </nav>
     <div style="min-height:0; display:grid">
       <div class="tab" id="tAssignments"></div>
       <div class="tab hidden" id="tTeams"></div>
       <div class="tab hidden" id="tClues"></div>
+      <div class="tab hidden" id="tChecks"></div>
       <div class="tab hidden" id="tLog"></div>
     </div>
   </section>
@@ -188,6 +195,8 @@ const NL = {
   status: { Draft: "Concept", Issued: "Uitgegeven", Accepted: "Gezien", InProgress: "Bezig", Completed: "Afgerond", Debriefed: "Gedebrieft", Cancelled: "Ingetrokken" },
   colour: { Draft: "#6b7280", Issued: "#f57c00", Accepted: "#1e88e5", InProgress: "#2e7d32", Completed: "#6b7280", Debriefed: "#6b7280", Cancelled: "#c62828" },
   clue: { Person: "Persoon", Clothing: "Kleding", Object: "Voorwerp", Footprint: "Spoor", Witness: "Getuige", Scent: "Aanslag hond", Other: "Overig" },
+  checkStatus: { Open: "Open", Assigned: "Te controleren", EnRoute: "Onderweg", CheckedNothing: "Niets gevonden", CheckedClueFound: "Waarneming", Dismissed: "Vervallen" },
+  checkColour: { Open: "#f57c00", Assigned: "#f57c00", EnRoute: "#1e88e5", CheckedNothing: "#6b7280", CheckedClueFound: "#c62828", Dismissed: "#9ca3af" },
   clueStatus: { New: "Nieuw", Acknowledged: "Gezien", Relevant: "Relevant", NotRelevant: "Niet relevant", Confirmed: "Bevestigd" },
   terrain: { Unknown: "Onbekend", OpenField: "Open veld", Heath: "Heide", Forest: "Bos", DenseUndergrowth: "Dichte begroeiing", Dunes: "Duinen", Water: "Water/oevers", Urban: "Bebouwd", Mixed: "Gemengd" },
   method: { Hasty: "Snelle zoekactie", LineSearch: "Linie", Grid: "Raster", Perimeter: "Afzetting", Attraction: "Roepen", Drone: "Drone", K9: "Speurhond", Other: "Overig" },
@@ -225,7 +234,11 @@ async function api(path, options = {}) {
     headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(options.headers || {}) },
   });
   if (res.status === 401) { logout(); throw new Error("Niet ingelogd"); }
-  if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+  if (!res.ok) {
+    let msg = `${res.status} ${res.statusText}`;
+    try { const body = await res.json(); if (body?.error) msg = body.error; } catch { /* geen JSON */ }
+    throw new Error(msg);
+  }
   return res.status === 204 ? null : res.json();
 }
 
@@ -370,6 +383,7 @@ function initMap() {
     segments: L.layerGroup().addTo(map),
     tracks: L.layerGroup().addTo(map),
     clues: L.layerGroup().addTo(map),
+    checks: L.layerGroup().addTo(map),
     people: L.layerGroup().addTo(map),
     places: L.layerGroup().addTo(map),
   };
@@ -377,7 +391,7 @@ function initMap() {
   airspaceLayer = L.layerGroup();
   geozoneLayer = L.layerGroup();
   L.control.layers({ "Topografisch": brt, "Luchtfoto": foto }, {
-    "Sectoren": layers.segments, "Tracks": layers.tracks, "Waarnemingen": layers.clues, "Zoekers": layers.people,
+    "Sectoren": layers.segments, "Tracks": layers.tracks, "Waarnemingen": layers.clues, "Controlepunten (Kleurscan)": layers.checks, "Zoekers": layers.people,
     "Dronezones (officieel, IenW)": geozoneLayer,
     "Luchtruim (openAIP)": airspaceLayer,
   }, { collapsed: true }).addTo(map);
@@ -505,6 +519,22 @@ function render() {
       .addTo(layers.clues);
   }
 
+  // Te controleren punten (kleurtreffers uit Kleurscan): vierkantje in de treffer-kleur.
+  layers.checks.clearLayers();
+  const checks = (o.checkPoints || []).filter(c => c.status !== "Dismissed");
+  for (const c of checks) {
+    const done = c.status === "CheckedNothing" || c.status === "CheckedClueFound";
+    const icon = L.divIcon({
+      className: "",
+      iconSize: [18, 18],
+      html: `<div class="cp-icon${done ? " done" : ""}" style="background:${done ? "#9ca3af" : esc(c.matchedColourHex || "#f57c00")}"></div>`,
+    });
+    L.marker([c.position.latitude, c.position.longitude], { icon, bubblingMouseEvents: false })
+      .bindTooltip(esc(c.code) + (done ? " ✓" : ""), { direction: "top", offset: [0, -8] })
+      .bindPopup(checkHtml(c, teams, members), { maxWidth: 320 })
+      .addTo(layers.checks);
+  }
+
   // Commandopost e.d.
   layers.places.clearLayers();
   for (const k of o.keyLocations) {
@@ -555,6 +585,17 @@ function render() {
     .map(c => `<div class="item">${clueHtml(c, members, photosOf(c.id))}</div>`).join("")
     : `<div class="muted">Nog geen waarnemingen.</div>`;
 
+  const allChecks = (o.checkPoints || []);
+  const todo = allChecks.filter(c => ["Open", "Assigned", "EnRoute"].includes(c.status)).length;
+  $("#tChecks").innerHTML = `<div class="tab-head"><span class="muted">${allChecks.length} punten · ${todo} open</span>
+      <label class="small button-like" title="GPX, KML, CSV of JSON uit Kleurscan">Importeren…
+        <input type="file" id="checkFile" accept=".gpx,.kml,.csv,.txt,.json" style="display:none"></label></div>
+      <div class="muted" style="font-size:12px; margin-bottom:6px">Kleurtreffers uit Kleurscan. Een punt in een sector gaat naar het team dat daar zoekt, anders naar het dichtstbijzijnde team (max. 5 km).</div>`
+    + (allChecks.length ? [...allChecks]
+      .sort((a, b) => (a.status === "Dismissed") - (b.status === "Dismissed") || a.code.localeCompare(b.code, "nl", { numeric: true }))
+      .map(c => `<div class="item">${checkHtml(c, teams, members)}</div>`).join("")
+      : `<div class="muted">Nog geen controlepunten. Exporteer de treffers uit Kleurscan (GPX/KML/CSV) en importeer ze hier.</div>`);
+
   $("#tLog").innerHTML = o.log.length ? o.log
     .map(l => `<div class="item"><span class="log-time">${time(l.timestamp)}</span>${esc(l.message)}</div>`).join("")
     : `<div class="muted">Logboek is leeg.</div>`;
@@ -593,6 +634,21 @@ $("#publicUrl").addEventListener("input", (e) => {
   e.target.dataset.touched = e.target.value.trim() ? "1" : "";
   renderQr(overview?.joinCode);
 });
+
+function checkHtml(c, teams, members) {
+  const teamOptions = `<option value="">(nog geen team)</option>` + overview.teams.filter(t => !t.isDisbanded)
+    .map(t => `<option value="${t.id}" ${t.id === c.assignedTeamId ? "selected" : ""}>${esc(t.callsign)}</option>`).join("");
+  const done = c.status === "CheckedNothing" || c.status === "CheckedClueFound";
+  const clue = c.resultClueId ? overview.clues.find(x => x.id === c.resultClueId) : null;
+  return `<div class="head"><span><span class="cp-swatch" style="background:${esc(c.matchedColourHex || "#ccc")}"></span>${esc(c.code)}</span>
+      <span class="pill" style="background:${NL.checkColour[c.status] ?? "#999"}">${NL.checkStatus[c.status] ?? c.status}</span></div>
+    <div class="muted">${c.matchScore != null ? `zekerheid ${Math.round(c.matchScore * 100)}% · ` : ""}${c.position.latitude.toFixed(5)}, ${c.position.longitude.toFixed(5)}</div>
+    ${c.description ? `<div>${esc(c.description)}</div>` : ""}
+    ${done ? `<div class="muted">Gecontroleerd ${c.checkedAt ? time(c.checkedAt) : ""}${c.checkedByMemberId && members[c.checkedByMemberId] ? " door " + esc(members[c.checkedByMemberId].displayName) : ""}${c.resultNotes ? ": " + esc(c.resultNotes) : ""}${clue ? ` → waarneming ${esc(clue.code)}` : ""}</div>` : ""}
+    ${done || c.status === "Dismissed" ? "" : `<div class="actions">
+      <select data-act="check-team" data-id="${c.id}">${teamOptions}</select>
+      <button class="small danger" data-act="check-dismiss" data-id="${c.id}" title="Bijv. dubbel of duidelijk geen mens">Vervalt</button></div>`}`;
+}
 
 function clueHtml(c, members, photos) {
   const who = members[c.reportedByMemberId];

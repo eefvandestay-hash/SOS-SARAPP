@@ -8,6 +8,7 @@
 
     <ContentPage.ToolbarItems>
         <ToolbarItem Text="Kaart" Command="{Binding OpenMapCommand}" Order="Primary" />
+        <ToolbarItem Text="{Binding CheckPointsText}" Command="{Binding OpenCheckPointsCommand}" Order="Primary" />
         <ToolbarItem Text="Vernieuwen" Command="{Binding LoadCommand}" Order="Primary" />
         <ToolbarItem Text="Afmelden / andere actie" Command="{Binding SignOutCommand}" Order="Secondary" />
         <ToolbarItem Text="Demo opnieuw beginnen" Command="{Binding ResetDemoCommand}" Order="Secondary" />

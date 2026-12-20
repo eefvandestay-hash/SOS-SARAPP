@@ -46,7 +46,8 @@ public partial class ClueReportViewModel(
     ClueService clues,
     MediaStore media,
     TrackRecorder recorder,
-    AppSession session) : ObservableObject, IQueryAttributable
+    AppSession session,
+    CheckPointTasks checkPoints) : ObservableObject, IQueryAttributable
 {
     private static readonly TimeSpan FreshFix = TimeSpan.FromSeconds(30);
 
@@ -79,9 +80,13 @@ public partial class ClueReportViewModel(
     [ObservableProperty] private bool isLocating;
     [ObservableProperty] private bool isBusy;
 
+    private CheckPoint? _checkPoint;
+
     public void ApplyQueryAttributes(IDictionary<string, object> query)
     {
-        if (query.TryGetValue("assignmentId", out var raw) && Guid.TryParse(raw?.ToString(), out var id))
+        if (query.TryGetValue("checkPointId", out var cpRaw) && Guid.TryParse(cpRaw?.ToString(), out var cpId))
+            _ = LoadCheckPointAsync(cpId);
+        else if (query.TryGetValue("assignmentId", out var raw) && Guid.TryParse(raw?.ToString(), out var id))
             _ = LoadAsync(id);
         else if (session.ActiveOperationId is { } op)
         {
@@ -102,6 +107,24 @@ public partial class ClueReportViewModel(
             var segment = await store.GetAsync<Segment>(_assignment.SegmentId);
             HeaderText = segment is null ? _assignment.Code : $"{_assignment.Code} · sector {segment.Code}";
         }
+        await LocateAsync();
+    }
+
+    /// <summary>Waarneming bij een te controleren punt (kleurtreffer): koppelen aan het punt en de lopende opdracht.</summary>
+    private async Task LoadCheckPointAsync(Guid checkPointId)
+    {
+        _observedAt = DateTimeOffset.UtcNow;
+        TimeText = $"Waargenomen om {_observedAt.ToLocalTime():HH:mm}";
+
+        _checkPoint = await store.GetAsync<CheckPoint>(checkPointId);
+        if (_checkPoint is null) return;
+        _operationId = _checkPoint.OperationId;
+        HeaderText = $"Controlepunt {_checkPoint.Code}";
+
+        // Lopende opdracht van mijn team (als die er is), zodat de waarneming daar ook bij hoort.
+        if (_checkPoint.AssignedTeamId is { } team)
+            _assignment = (await store.ListAsync<Assignment>(_operationId))
+                .FirstOrDefault(a => a.TeamId == team && a.Status == AssignmentStatus.InProgress);
         await LocateAsync();
     }
 
@@ -235,6 +258,8 @@ public partial class ClueReportViewModel(
             var clue = await clues.ReportAsync(_assignment, _operationId, type.Value, Description, position,
                 _observedAt, LeftInPlace, Photos.Select(p => p.Media).ToList());
             _saved = true;
+            if (_checkPoint is not null)
+                await checkPoints.SetStatusAsync(_checkPoint, CheckPointStatus.CheckedClueFound, null, clue.Id);
 
             if (type == ClueType.Person)
                 await Shell.Current.DisplayAlertAsync("Vermiste gevonden?",

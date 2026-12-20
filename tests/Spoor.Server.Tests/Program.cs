@@ -291,6 +291,46 @@ try
     overview = await adminHttp.GetFromJsonAsync<OperationOverview>($"api/operations/{op.Id}/overview", SpoorJson.Options);
     Check("dubbel versturen geeft geen dubbele punten", r3.Outcome == SyncOutcome.Success && overview!.Tracks.Single(t => t.TrackId == track.Id).Points[^1][0] == Math.Round(52.2245 - 2499 * 0.000002, 6));
 
+    // ---------- Kleurscan: te controleren punten ----------
+    Console.WriteLine("Kleurscan-controlepunten");
+    var segA = localA.Get<Segment>(opd.SegmentId)!;
+    var (cLat, cLon) = Spoor.Core.Geo.GeoMath.Centroid(segA.Boundary);
+    string gpxImport = $$"""
+        <?xml version="1.0"?><gpx version="1.1" xmlns="http://www.topografix.com/GPX/1/1">
+          <wpt lat="{{cLat.ToString(System.Globalization.CultureInfo.InvariantCulture)}}" lon="{{cLon.ToString(System.Globalization.CultureInfo.InvariantCulture)}}"><name>Treffer #C62828</name><desc>score 91% DJI_0042.JPG</desc></wpt>
+          <wpt lat="53.2194" lon="6.5665"><name>Ver weg #1E88E5</name></wpt>
+        </gpx>
+        """;
+    var imp = await adminHttp.PostAsync($"api/operations/{op.Id}/checkpoints/import?name=treffers.gpx", new StringContent(gpxImport));
+    var impRes = await imp.Content.ReadFromJsonAsync<CheckPointImportResult>(SpoorJson.Options);
+    Check("GPX van Kleurscan geïmporteerd: 2 punten", imp.IsSuccessStatusCode && impRes!.Created == 2, await imp.Content.ReadAsStringAsync());
+    var imp2 = await (await adminHttp.PostAsync($"api/operations/{op.Id}/checkpoints/import?name=treffers.gpx", new StringContent(gpxImport)))
+        .Content.ReadFromJsonAsync<CheckPointImportResult>(SpoorJson.Options);
+    Check("zelfde bestand nogmaals: dubbele overgeslagen", imp2!.Created == 0 && imp2.Skipped == 2);
+    var api = await adminHttp.PostAsJsonAsync($"api/operations/{op.Id}/checkpoints",
+        new[] { new CheckPointInput(52.30, 4.75, "Direct uit Kleurscan", null, "#00FF00", 0.8, "IMG_7.JPG") }, SpoorJson.Options);
+    Check("rechtstreeks via API (Kleurscan-koppeling)", api.IsSuccessStatusCode);
+
+    var cps = await adminHttp.GetFromJsonAsync<List<CheckPoint>>($"api/operations/{op.Id}/checkpoints", SpoorJson.Options);
+    var inSector = cps!.Single(c => c.MatchedColourHex == "#C62828");
+    var far = cps.Single(c => c.MatchedColourHex == "#1E88E5");
+    Check("punt in sector → team dat daar zoekt", inSector.AssignedTeamId == teamA && inSector.Status == CheckPointStatus.Assigned, $"{inSector.AssignedTeamId} {inSector.Status}");
+    Check("  kleur, score en foto meegenomen", inSector.MatchScore is > 0.9 and < 0.92 && inSector.Description!.Contains("DJI_0042"));
+    Check("punt ver weg → open voor zoekleider", far.AssignedTeamId is null && far.Status == CheckPointStatus.Open);
+    Check("codes K-001…", cps.Select(c => c.Code).OrderBy(c => c).First() == "K-001");
+
+    await syncA.SyncOnceAsync();
+    var cpOnPhone = localA.Get<CheckPoint>(inSector.Id)!;
+    Check("telefoon A heeft het controlepunt", cpOnPhone.Code == inSector.Code);
+    cpOnPhone.Status = CheckPointStatus.CheckedNothing;
+    cpOnPhone.CheckedAt = DateTimeOffset.UtcNow;
+    cpOnPhone.CheckedByMemberId = joinA.MemberId;
+    cpOnPhone.Touch(joinA.MemberId);
+    localA.Save(cpOnPhone);
+    await syncA.SyncOnceAsync();
+    var after = (await adminHttp.GetFromJsonAsync<List<CheckPoint>>($"api/operations/{op.Id}/checkpoints", SpoorJson.Options))!.Single(c => c.Id == inSector.Id);
+    Check("team meldt 'niets gevonden' → Kleurscan/dashboard zien status", after.Status == CheckPointStatus.CheckedNothing && after.CheckedByMemberId == joinA.MemberId);
+
     // ---------- Conflict: A rondt offline af, zoekleider past intussen instructies aan ----------
     Console.WriteLine("Conflicten");
     var offlineEdit = localA.Get<Assignment>(opd.Id)!;
