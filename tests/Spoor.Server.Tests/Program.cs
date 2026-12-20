@@ -1,0 +1,267 @@
+// End-to-end: echte SPOOR-server (apart proces), twee gesimuleerde telefoons en het dashboard.
+using System.Diagnostics;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using Spoor.Core.Domain;
+using Spoor.Core.Sync;
+using Spoor.Server.Tests;
+
+int failed = 0, passed = 0;
+void Check(string name, bool ok, string? detail = null)
+{
+    if (ok) { passed++; Console.WriteLine($"  OK    {name}"); }
+    else { failed++; Console.WriteLine($"  FOUT  {name} {detail}"); }
+}
+
+// ---------- Server starten ----------
+string target = args.Length > 0 ? args[0] : throw new ArgumentException("Pad naar Spoor.Server.dll of URL van een draaiende server ontbreekt");
+bool external = target.StartsWith("http", StringComparison.OrdinalIgnoreCase); // bestaande server gebruiken (handmatig testen)
+string serverDll = target;
+int port = external ? new Uri(target).Port : FreePort();
+string dataDir = Path.Combine(Path.GetTempPath(), "spoor-test-" + Guid.NewGuid().ToString("N"));
+string adminPassword = Environment.GetEnvironmentVariable("SPOOR_TEST_PASSWORD") ?? "test-wachtwoord-123";
+
+var psi = new ProcessStartInfo("dotnet", $"\"{serverDll}\" --urls http://127.0.0.1:{port}")
+{
+    RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false,
+};
+psi.Environment["SPOOR_DATA"] = dataDir;
+psi.Environment["SPOOR_ADMIN_PASSWORD"] = adminPassword;
+psi.Environment["SPOOR_STORE"] = Environment.GetEnvironmentVariable("SPOOR_TEST_STORE") ?? "memory";
+using var server = external ? Process.GetCurrentProcess() : Process.Start(psi)!;
+var serverLog = new System.Text.StringBuilder();
+server.OutputDataReceived += (_, e) => { if (e.Data is not null) lock (serverLog) serverLog.AppendLine(e.Data); };
+server.ErrorDataReceived += (_, e) => { if (e.Data is not null) lock (serverLog) serverLog.AppendLine(e.Data); };
+if (!external) { server.BeginOutputReadLine(); server.BeginErrorReadLine(); }
+
+var baseUri = external ? new Uri(target.TrimEnd('/') + "/") : new Uri($"http://127.0.0.1:{port}/");
+HttpClient NewHttp() => new() { BaseAddress = baseUri, Timeout = TimeSpan.FromSeconds(20) };
+
+try
+{
+    using var probe = NewHttp();
+    for (int i = 0; i < 100; i++)
+    {
+        try { if ((await probe.GetAsync("api/health")).IsSuccessStatusCode) break; } catch (HttpRequestException) { }
+        await Task.Delay(200);
+    }
+
+    // ---------- Dashboard: inloggen en actie aanmaken ----------
+    Console.WriteLine("Commandopost");
+    using var adminHttp = NewHttp();
+    var bad = await adminHttp.PostAsJsonAsync("api/admin/login", new AdminLoginRequest("fout"), SpoorJson.Options);
+    Check("verkeerd wachtwoord geweigerd", bad.StatusCode == HttpStatusCode.Unauthorized);
+    var login = await (await adminHttp.PostAsJsonAsync("api/admin/login", new AdminLoginRequest(adminPassword), SpoorJson.Options))
+        .Content.ReadFromJsonAsync<AdminLoginResponse>(SpoorJson.Options);
+    Check("beheerder ingelogd", login?.Token is { Length: > 20 });
+    adminHttp.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", login!.Token);
+
+    var noAuth = await NewHttp().GetAsync("api/operations");
+    Check("acties zonder token geweigerd", noAuth.StatusCode == HttpStatusCode.Unauthorized);
+
+    var created = await (await adminHttp.PostAsJsonAsync("api/operations",
+        new CreateOperationRequest("Oefening Hoog Soeren", null, WithDemoData: true), SpoorJson.Options))
+        .Content.ReadFromJsonAsync<CreatedOp>(SpoorJson.Options);
+    var ops = await adminHttp.GetFromJsonAsync<List<OperationSummary>>("api/operations", SpoorJson.Options);
+    var op = ops!.Single(o => o.Id == created!.Id);
+    Check("actie aangemaakt met 6-cijferige code", op.JoinCode is { Length: 6 }, op.JoinCode);
+
+    // ---------- Telefoons aanmelden ----------
+    Console.WriteLine("Aanmelden");
+    var deviceA = Guid.NewGuid();
+    var deviceB = Guid.NewGuid();
+    using var httpA = NewHttp();
+    using var httpB = NewHttp();
+    var wrong = await SyncClient.JoinAsync(httpA, new JoinRequest("000000" == op.JoinCode ? "111111" : "000000", "Eef", null, deviceA, "Android", "0.1"));
+    Check("onjuiste code geweigerd", wrong is null);
+    var joinA = await SyncClient.JoinAsync(httpA, new JoinRequest(op.JoinCode!, "Eef", "Bravo-2", deviceA, "Android", "0.1"));
+    var joinB = await SyncClient.JoinAsync(httpB, new JoinRequest($"{op.JoinCode![..3]} {op.JoinCode[3..]}", "Sam", null, deviceB, "iOS", "0.1"));
+    Check("telefoon A aangemeld", joinA is not null && joinA.OperationId == op.Id);
+    Check("telefoon B aangemeld (code met spatie)", joinB is not null);
+
+    var localA = new MemoryLocalStore();
+    var localB = new MemoryLocalStore();
+    var syncA = new SyncClient(httpA, localA) { DeviceId = deviceA, MemberId = joinA!.MemberId, OperationId = op.Id, AppVersion = "0.1" };
+    var syncB = new SyncClient(httpB, localB) { DeviceId = deviceB, MemberId = joinB!.MemberId, OperationId = op.Id, AppVersion = "0.1" };
+    syncA.SetToken(joinA.Token);
+    syncB.SetToken(joinB.Token);
+
+    var rejoin = await SyncClient.JoinAsync(httpA, new JoinRequest(op.JoinCode, "Eef v.d. S", "Bravo-2", deviceA, "Android", "0.1"));
+    Check("zelfde toestel opnieuw aangemeld = zelfde lid", rejoin?.MemberId == joinA.MemberId);
+    syncA.SetToken(rejoin!.Token);
+
+    // ---------- Eerste sync ----------
+    Console.WriteLine("Eerste sync");
+    var r1 = await syncA.SyncOnceAsync();
+    await syncB.SyncOnceAsync();
+    Check("A sync gelukt", r1.Outcome == SyncOutcome.Success, r1.Message);
+    Check("A heeft 4 sectoren en 4 opdrachten", localA.All<Segment>().Count == 4 && localA.All<Assignment>().Count == 4);
+    var teamA = localA.All<TeamMembership>().FirstOrDefault(m => m.MemberId == joinA.MemberId)?.TeamId;
+    var teamB = localB.All<TeamMembership>().FirstOrDefault(m => m.MemberId == joinB.MemberId)?.TeamId;
+    Check("A en B automatisch in (verschillende) teams", teamA is not null && teamB is not null && teamA != teamB);
+
+    // ---------- Zoeken: opdracht starten, track, waarneming met foto ----------
+    Console.WriteLine("Veldwerk A");
+    var opd = localA.All<Assignment>().First(a => a.TeamId == teamA);
+    opd.Status = AssignmentStatus.InProgress;
+    opd.StartedAt = DateTimeOffset.UtcNow;
+    opd.Touch(joinA.MemberId);
+    localA.Save(opd);
+
+    var track = new Track { OperationId = op.Id, MemberId = joinA.MemberId, DeviceId = deviceA, AssignmentId = opd.Id, TeamId = teamA };
+    localA.Save(track);
+    var t0 = DateTimeOffset.UtcNow.AddMinutes(-10);
+    for (int i = 0; i < 2500; i++)
+        localA.AddPoint(new TrackPoint { TrackId = track.Id, Sequence = i, Timestamp = t0.AddSeconds(i * 2), Latitude = 52.2245 - i * 0.000002, Longitude = 5.8510, AccuracyMeters = 5 });
+
+    var photo = RandomNumberGenerator.GetBytes(50_000);
+    var clue = new Clue { OperationId = op.Id, Code = "W-01-AA", Type = ClueType.Clothing, Description = "Rode jas", Position = new(52.2240, 5.8512, null, 4), ReportedByMemberId = joinA.MemberId, AssignmentId = opd.Id };
+    localA.Save(clue);
+    var att = new Attachment { OperationId = op.Id, OwnerType = nameof(Clue), OwnerId = clue.Id, FileName = "x.jpg", SizeBytes = photo.Length, Sha256 = Convert.ToHexString(SHA256.HashData(photo)).ToLowerInvariant() };
+    localA.Save(att);
+    localA.AddFile(att.Id, photo);
+
+    var r2 = await syncA.SyncOnceAsync();
+    Check("wijzigingen verstuurd", r2.Outcome == SyncOutcome.Success && r2.Pushed >= 4, $"{r2.Outcome} pushed={r2.Pushed} {r2.Message}");
+    Check("2500 GPS-punten verstuurd (in 2 batches)", r2.PointsSent == 2500, $"{r2.PointsSent}");
+    Check("foto geüpload", r2.Uploaded == 1 && localA.IsUploaded(att.Id), $"{r2.Uploaded}");
+    Check("wachtrij leeg", localA.OutboxCount == 0, $"{localA.OutboxCount}");
+
+    await syncA.SyncOnceAsync();
+    Check("foto-metadata kreeg serveradres", localA.Get<Attachment>(att.Id)?.RemoteUri is not null);
+
+    var photoBack = await syncA_Get(httpA, $"api/attachments/{att.Id}");
+    Check("foto terug te halen en identiek", photoBack is not null && photoBack.SequenceEqual(photo));
+
+    var overview = await adminHttp.GetFromJsonAsync<OperationOverview>($"api/operations/{op.Id}/overview", SpoorJson.Options);
+    Check("commandopost ziet live positie van A", overview!.Positions.Any(p => p.MemberId == joinA.MemberId && p.Name == "Eef v.d. S"));
+    Check("commandopost ziet track (vereenvoudigd)", overview.Tracks.Any(t => t.TrackId == track.Id && t.Points.Count is > 100 and <= 601));
+    Check("commandopost ziet waarneming", overview.Clues.Any(c => c.Id == clue.Id));
+    Check("opdracht staat op Bezig", overview.Assignments.Single(a => a.Id == opd.Id).Status == AssignmentStatus.InProgress);
+
+    await syncB.SyncOnceAsync();
+    Check("B ziet waarneming van A", localB.Get<Clue>(clue.Id) is not null);
+
+    // ---------- Punten opnieuw versturen (verbinding viel weg vóór bevestiging) ----------
+    localA.ForgetPointConfirmations();
+    var r3 = await syncA.SyncOnceAsync();
+    overview = await adminHttp.GetFromJsonAsync<OperationOverview>($"api/operations/{op.Id}/overview", SpoorJson.Options);
+    Check("dubbel versturen geeft geen dubbele punten", r3.Outcome == SyncOutcome.Success && overview!.Tracks.Single(t => t.TrackId == track.Id).Points[^1][0] == Math.Round(52.2245 - 2499 * 0.000002, 6));
+
+    // ---------- Conflict: A rondt offline af, zoekleider past intussen instructies aan ----------
+    Console.WriteLine("Conflicten");
+    var offlineEdit = localA.Get<Assignment>(opd.Id)!;
+    offlineEdit.Status = AssignmentStatus.Completed;
+    offlineEdit.CompletedAt = DateTimeOffset.UtcNow;
+    offlineEdit.ReportedCoveragePercent = 85;
+    offlineEdit.Touch(joinA.MemberId, DateTimeOffset.UtcNow.AddMinutes(-2)); // gebeurde vóór de wijziging van de zoekleider
+    localA.Save(offlineEdit);
+
+    var serverCopy = overview!.Assignments.Single(a => a.Id == opd.Id);
+    serverCopy.Instructions = "LET OP: ook de bosrand meenemen";
+    int baseRev = serverCopy.Revision;
+    serverCopy.Touch(Guid.Empty);
+    var adminPush = await AdminPushAsync(adminHttp, serverCopy, baseRev);
+    Check("zoekleider wijzigt opdracht", adminPush.Results.Single().Status == ChangeResultStatus.Accepted, adminPush.Results.Single().Reason);
+
+    var r4 = await syncA.SyncOnceAsync();
+    var merged = localA.Get<Assignment>(opd.Id)!;
+    Check("conflict samengevoegd", r4.Merged == 1, $"merged={r4.Merged}");
+    Check("  status Afgerond van A blijft", merged.Status == AssignmentStatus.Completed);
+    Check("  instructie van zoekleider blijft", merged.Instructions == "LET OP: ook de bosrand meenemen");
+    Check("  dekking van A blijft", merged.ReportedCoveragePercent == 85);
+
+    // ---------- Rechten ----------
+    Console.WriteLine("Rechten");
+    var seg = localB.All<Segment>().First();
+    string oldCode = seg.Code;
+    seg.Code = "GEHACKT";
+    seg.Touch(joinB.MemberId);
+    localB.Save(seg);
+    var r5 = await syncB.SyncOnceAsync();
+    Check("zoeker kan sector niet wijzigen", r5.Rejected == 1 && localB.Get<Segment>(seg.Id)!.Code == oldCode, $"{r5.Rejected} {localB.Get<Segment>(seg.Id)?.Code}");
+
+    var person = new MissingPerson { OperationId = op.Id, DisplayName = "Jan (78)", Category = LostPersonCategory.Dementia, ClothingColoursHex = ["#C62828"] };
+    var pPush = await AdminPushAsync(adminHttp, person, 0);
+    Check("zoekleider legt vermiste vast", pPush.Results.Single().Status == ChangeResultStatus.Accepted);
+    await syncB.SyncOnceAsync();
+    Check("zoeker krijgt geen persoonsgegevens vermiste", localB.All<MissingPerson>().Count == 0);
+
+    var fake = new SyncClient(NewHttp(), new MemoryLocalStore()) { OperationId = op.Id };
+    fake.SetToken("verzonnen-token");
+    Check("onbekend token → opnieuw aanmelden", (await fake.SyncOnceAsync()).Outcome == SyncOutcome.Unauthorized);
+
+    // ---------- Grote hoeveelheid (pagineren) ----------
+    Console.WriteLine("Volume");
+    for (int i = 0; i < 700; i++)
+        localA.Save(new LogEntry { OperationId = op.Id, MemberId = joinA.MemberId, Category = LogCategory.Note, Message = $"Notitie {i}" });
+    var r6 = await syncA.SyncOnceAsync();
+    var r7 = await syncB.SyncOnceAsync();
+    Check("700 logregels verstuurd (in porties)", r6.Pushed >= 700, $"{r6.Pushed}");
+    Check("B haalt alles op (meerdere pagina's)", localB.All<LogEntry>().Count(l => l.Message.StartsWith("Notitie")) == 700, $"{localB.All<LogEntry>().Count}");
+
+    // ---------- Foto met verkeerde controlecode ----------
+    var att2 = new Attachment { OperationId = op.Id, OwnerType = nameof(Clue), OwnerId = clue.Id, FileName = "y.jpg", Sha256 = new string('0', 64) };
+    localA.Save(att2);
+    await syncA.SyncOnceAsync();
+    var putBad = new HttpRequestMessage(HttpMethod.Put, $"api/attachments/{att2.Id}") { Content = new ByteArrayContent(photo) };
+    var badResp = await httpA.SendAsync(putBad);
+    Check("foto met afwijkende controlecode geweigerd", badResp.StatusCode == HttpStatusCode.BadRequest, badResp.StatusCode.ToString());
+
+    // ---------- Raden van codes afremmen ----------
+    Console.WriteLine("Beveiliging");
+    using var guesser = NewHttp();
+    bool limited = false;
+    for (int i = 0; i < 15 && !limited; i++)
+    {
+        try { await SyncClient.JoinAsync(guesser, new JoinRequest($"{i:000000}", "X", null, Guid.NewGuid(), "Android", "0.1")); }
+        catch (InvalidOperationException) { limited = true; }
+    }
+    Check("veel aanmeldpogingen worden afgeremd", limited);
+}
+catch (Exception ex)
+{
+    failed++;
+    Console.WriteLine($"  FOUT  onverwacht: {ex}");
+}
+finally
+{
+    if (!external) try { server.Kill(entireProcessTree: true); } catch { }
+    if (failed > 0) { Console.WriteLine("--- serverlog ---"); lock (serverLog) Console.WriteLine(serverLog.ToString()); }
+    try { Directory.Delete(dataDir, true); } catch { }
+}
+
+Console.WriteLine();
+Console.WriteLine($"{passed} geslaagd, {failed} mislukt");
+return failed == 0 ? 0 : 1;
+
+static async Task<PushResponse> AdminPushAsync(HttpClient http, Spoor.Core.Common.Entity e, int baseRevision)
+{
+    var reg = EntityRegistry.Get(e.GetType());
+    var req = new PushRequest(Guid.Empty, Guid.Empty, "dashboard",
+        [new ChangeEnvelope(reg.Name, e.Id, (e as Spoor.Core.Common.OperationEntity)?.OperationId, baseRevision, ChangeKind.Upsert,
+            SpoorJson.Serialize<object>(e), e.UpdatedAt)], []);
+    var resp = await http.PostAsJsonAsync("api/sync/push", req, SpoorJson.Options);
+    resp.EnsureSuccessStatusCode();
+    return (await resp.Content.ReadFromJsonAsync<PushResponse>(SpoorJson.Options))!;
+}
+
+static async Task<byte[]?> syncA_Get(HttpClient http, string url)
+{
+    var r = await http.GetAsync(url);
+    return r.IsSuccessStatusCode ? await r.Content.ReadAsByteArrayAsync() : null;
+}
+
+static int FreePort()
+{
+    var l = new TcpListener(IPAddress.Loopback, 0);
+    l.Start();
+    int p = ((IPEndPoint)l.LocalEndpoint).Port;
+    l.Stop();
+    return p;
+}
+
+record CreatedOp(Guid Id, string Code, string Name);
