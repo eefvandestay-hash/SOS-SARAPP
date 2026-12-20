@@ -32,6 +32,7 @@ builder.Services.AddSingleton<SyncService>();
 builder.Services.AddSingleton<OperationService>();
 builder.Services.AddSingleton<AttachmentService>();
 builder.Services.AddSingleton<PublicUrlService>();
+builder.Services.AddSingleton<DroneZoneService>();
 builder.Services.AddHttpClient();
 
 builder.Services.ConfigureHttpJsonOptions(o =>
@@ -135,6 +136,25 @@ app.MapGet("/j/{code}", async (string code, HttpRequest req, PublicUrlService pu
     return Results.Content(JoinPage.Render(server, digits), "text/html; charset=utf-8");
 });
 
+// ---------- Dronezones (LVNL via PDOK) ----------
+
+// Openbare kaartdata, geen inlog nodig (zo kan ook de demo-modus en offline-opslag ze gebruiken).
+app.MapGet("/tiles/drone/{z:int}/{x:int}/{y:int}.png", async (int z, int x, int y, DroneZoneService zones, HttpContext ctx) =>
+{
+    var tile = await zones.GetTileAsync(z, x, y, ctx.RequestAborted);
+    if (tile is null) return Results.NotFound();
+    ctx.Response.Headers.CacheControl = "public, max-age=86400";
+    return Results.File(tile, "image/png");
+});
+
+app.MapGet("/api/dronezones/info", async (double lat, double lon, DroneZoneService zones, HttpContext ctx) =>
+{
+    var json = await zones.GetInfoAsync(lat, lon, ctx.RequestAborted);
+    return json is null
+        ? Results.Problem("Zone-informatie niet beschikbaar (PDOK onbereikbaar?)", statusCode: 502)
+        : Results.Content(json, "application/json");
+}).AddEndpointFilter(field);
+
 // ---------- Commandopost (dashboard) ----------
 
 app.MapGet("/api/server-info", async (PublicUrlService publicUrl) =>
@@ -171,6 +191,9 @@ namespace Spoor.Server
         public string? PublicUrl { get; init; }
         /// <summary>Metrics-adres van cloudflared (testopstelling met tunnel), om het tunneladres op te vragen.</summary>
         public string? CloudflaredMetrics { get; init; }
+        /// <summary>WMS met dronezones (standaard PDOK/LVNL) en de lagen daarvan.</summary>
+        public string? DroneWmsUrl { get; init; }
+        public string? DroneWmsLayers { get; init; }
 
         public static ServerOptions FromEnvironment(IConfiguration config)
         {
@@ -197,6 +220,8 @@ namespace Spoor.Server
                 UseMemoryStore = string.Equals(config["SPOOR_STORE"], "memory", StringComparison.OrdinalIgnoreCase),
                 PublicUrl = config["SPOOR_PUBLIC_URL"],
                 CloudflaredMetrics = config["SPOOR_CLOUDFLARED_METRICS"],
+                DroneWmsUrl = config["SPOOR_DRONE_WMS"],
+                DroneWmsLayers = config["SPOOR_DRONE_LAYERS"],
             };
         }
     }

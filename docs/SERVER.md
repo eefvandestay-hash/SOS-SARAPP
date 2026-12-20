@@ -12,6 +12,12 @@ Eén programma (Docker-container) voor:
 | `SPOOR_ADMIN_PASSWORD` | Wachtwoord voor het dashboard | willekeurig, staat in de log en in `/data/admin-password.txt` |
 | `SPOOR_DATA` | Map voor database en foto's | `/data` in Docker |
 | `SPOOR_STORE` | `sqlite` of `memory` (alleen voor testen) | `sqlite` |
+| `SPOOR_PUBLIC_URL` | Vast adres voor telefoons (voor de QR-code), bijv. `https://spoor.sosdroneteam.nl` | automatisch |
+| `SPOOR_CLOUDFLARED_METRICS` | Testopstelling: metrics-adres van cloudflared om het tunneladres op te vragen | — |
+| `SPOOR_DRONE_WMS` | WMS met dronezones | PDOK/LVNL `drone-no-flyzones` |
+| `SPOOR_DRONE_LAYERS` | Lagen uit die WMS | `luchtvaartgebieden,landingsite` |
+
+**Dronezones:** de server haalt ze bij PDOK op (LVNL-data), bewaart tegels 7 dagen en geeft ze door aan dashboard en app (`/tiles/drone/{z}/{x}/{y}.png`). Tijdelijke beperkingen en NOTAMs zitten er niet in: GoDrone blijft leidend.
 
 Alles staat in de map `/data`: `spoor.db` (SQLite) en `attachments/`. **Maak daar dagelijks een back-up van.**
 

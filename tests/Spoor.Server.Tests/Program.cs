@@ -16,6 +16,29 @@ void Check(string name, bool ok, string? detail = null)
     else { failed++; Console.WriteLine($"  FOUT  {name} {detail}"); }
 }
 
+// ---------- Nagebootste WMS (dronezones) ----------
+int wmsPort = FreePort();
+var wmsRequests = new System.Collections.Concurrent.ConcurrentQueue<string>();
+var wms = new HttpListener();
+wms.Prefixes.Add($"http://127.0.0.1:{wmsPort}/");
+wms.Start();
+byte[] fakePng = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3];
+_ = Task.Run(async () =>
+{
+    while (wms.IsListening)
+    {
+        HttpListenerContext c;
+        try { c = await wms.GetContextAsync(); } catch { break; }
+        string q = c.Request.Url!.Query;
+        wmsRequests.Enqueue(q);
+        byte[] body;
+        if (q.Contains("REQUEST=GetMap")) { c.Response.ContentType = "image/png"; body = fakePng; }
+        else { c.Response.ContentType = "application/json"; body = System.Text.Encoding.UTF8.GetBytes("{\"type\":\"FeatureCollection\",\"features\":[{\"type\":\"Feature\",\"properties\":{\"naam\":\"CTR Schiphol\"}}]}"); }
+        await c.Response.OutputStream.WriteAsync(body);
+        c.Response.Close();
+    }
+});
+
 // ---------- Server starten ----------
 string target = args.Length > 0 ? args[0] : throw new ArgumentException("Pad naar Spoor.Server.dll of URL van een draaiende server ontbreekt");
 bool external = target.StartsWith("http", StringComparison.OrdinalIgnoreCase); // bestaande server gebruiken (handmatig testen)
@@ -31,6 +54,7 @@ var psi = new ProcessStartInfo("dotnet", $"\"{serverDll}\" --urls http://127.0.0
 psi.Environment["SPOOR_DATA"] = dataDir;
 psi.Environment["SPOOR_ADMIN_PASSWORD"] = adminPassword;
 psi.Environment["SPOOR_PUBLIC_URL"] = "https://spoor.test";
+psi.Environment["SPOOR_DRONE_WMS"] = $"http://127.0.0.1:{wmsPort}/wms";
 psi.Environment["SPOOR_STORE"] = Environment.GetEnvironmentVariable("SPOOR_TEST_STORE") ?? "memory";
 using var server = external ? Process.GetCurrentProcess() : Process.Start(psi)!;
 var serverLog = new System.Text.StringBuilder();
@@ -85,6 +109,37 @@ try
         html.Contains(System.Net.WebUtility.HtmlEncode(new JoinLink(expectedServer, op.JoinCode!).ToAppUri())), expectedServer);
     Check("QR-pagina toont code", html.Contains($"{op.JoinCode![..3]} {op.JoinCode[3..]}"));
     Check("ongeldige QR-link geeft 404", (await NewHttp().GetAsync("j/12345")).StatusCode == HttpStatusCode.NotFound);
+
+    // ---------- Dronezones ----------
+    if (!external)
+    {
+        Console.WriteLine("Dronezones");
+        using var anon = NewHttp();
+        var tile = await anon.GetAsync("tiles/drone/15/16829/10768.png");
+        var tileBytes = await tile.Content.ReadAsByteArrayAsync();
+        Check("tegel via server, zonder inloggen", tile.IsSuccessStatusCode && tile.Content.Headers.ContentType?.MediaType == "image/png" && tileBytes.SequenceEqual(fakePng));
+
+        var getMap = wmsRequests.LastOrDefault(q => q.Contains("REQUEST=GetMap")) ?? "";
+        var bboxText = System.Web.HttpUtility.ParseQueryString(getMap)["BBOX"] ?? "";
+        var bb = bboxText.Split(',').Select(v => double.Parse(v, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
+        // Terugrekenen naar graden: de Dam (52.3731, 4.8926) moet in deze tegel liggen.
+        static double Lon(double x) => x / 20037508.342789244 * 180;
+        static double Lat(double y) => Math.Atan(Math.Sinh(y / 20037508.342789244 * Math.PI)) * 180 / Math.PI;
+        Check("juiste kaartvak opgevraagd (Dam valt in tegel)", bb.Length == 4
+            && Lon(bb[0]) < 4.8926 && 4.8926 < Lon(bb[2]) && Lat(bb[1]) < 52.3731 && 52.3731 < Lat(bb[3]), bboxText);
+        Check("WMS-verzoek met lagen en EPSG:3857", getMap.Contains("CRS=EPSG:3857") && getMap.Contains("LAYERS=luchtvaartgebieden%2Clandingsite"), getMap);
+
+        int before = wmsRequests.Count;
+        await anon.GetAsync("tiles/drone/15/16829/10768.png");
+        Check("tweede keer uit opslag (geen nieuw WMS-verzoek)", wmsRequests.Count == before);
+        Check("zoom buiten bereik → 404", (await anon.GetAsync("tiles/drone/3/1/1.png")).StatusCode == HttpStatusCode.NotFound);
+
+        var infoResp = await adminHttp.GetAsync("api/dronezones/info?lat=52.31&lon=4.76");
+        var infoJson = await infoResp.Content.ReadAsStringAsync();
+        Check("zone-informatie bij klik", infoResp.IsSuccessStatusCode && infoJson.Contains("CTR Schiphol"), infoJson);
+        Check("  vraagt het punt in het midden op", wmsRequests.Any(q => q.Contains("REQUEST=GetFeatureInfo") && q.Contains("I=50") && q.Contains("QUERY_LAYERS=")));
+        Check("zone-informatie vereist inloggen", (await anon.GetAsync("api/dronezones/info?lat=52.31&lon=4.76")).StatusCode == HttpStatusCode.Unauthorized);
+    }
 
     // ---------- Telefoons aanmelden ----------
     Console.WriteLine("Aanmelden");
@@ -247,6 +302,7 @@ catch (Exception ex)
 finally
 {
     if (!external) try { server.Kill(entireProcessTree: true); } catch { }
+    try { wms.Stop(); } catch { }
     if (failed > 0) { Console.WriteLine("--- serverlog ---"); lock (serverLog) Console.WriteLine(serverLog.ToString()); }
     try { Directory.Delete(dataDir, true); } catch { }
 }

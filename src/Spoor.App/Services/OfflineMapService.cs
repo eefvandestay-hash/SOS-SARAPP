@@ -3,26 +3,24 @@ using Spoor.Core.Geo;
 namespace Spoor.App.Services;
 
 /// <summary>
-/// PDOK-achtergrondkaart (BRT) met eigen tegelopslag op de telefoon. Elke bekeken tegel wordt bewaard,
+/// Kaarttegels op de telefoon voor één kaartlaag: elke bekeken tegel wordt bewaard,
 /// en een heel zoekgebied kan vooraf worden opgeslagen, zodat de kaart zonder bereik werkt.
 /// </summary>
-public sealed class OfflineMapService
+public sealed class TileStore(string name, string root, string urlTemplate, int minZoom, int maxZoom)
 {
-    public const string UrlTemplate =
-        "https://service.pdok.nl/brt/achtergrondkaart/wmts/v2_0/standaard/EPSG:3857/{z}/{x}/{y}.png";
-
-    public const int MinZoom = 12;
-    public const int MaxZoom = 17;
     public const int MaxTilesPerDownload = 6000;
 
     private static readonly HttpClient Http = CreateClient();
 
-    public static string Root => Path.Combine(FileSystem.AppDataDirectory, "tiles", "pdok-brt");
+    public string Name { get; } = name;
+    public string Root { get; } = root;
+    public string UrlTemplate { get; } = urlTemplate;
+    public int MinZoom { get; } = minZoom;
+    public int MaxZoom { get; } = maxZoom;
 
-    public static string PathFor(int z, int x, int y) =>
-        Path.Combine(Root, z.ToString(), x.ToString(), y + ".png");
+    public string PathFor(int z, int x, int y) => Path.Combine(Root, z.ToString(), x.ToString(), y + ".png");
 
-    public static string UrlFor(int z, int x, int y) =>
+    public string UrlFor(int z, int x, int y) =>
         UrlTemplate.Replace("{z}", z.ToString()).Replace("{x}", x.ToString()).Replace("{y}", y.ToString());
 
     public byte[]? Find(int z, int x, int y)
@@ -53,7 +51,7 @@ public sealed class OfflineMapService
     public int CountMissing(GeoBounds bounds) =>
         WebMercatorTiles.TilesFor(bounds, MinZoom, MaxZoom).Count(t => !File.Exists(PathFor(t.Zoom, t.X, t.Y)));
 
-    /// <summary>Download alle ontbrekende tegels in het gebied. Rapporteert (klaar, totaal).</summary>
+    /// <summary>Download alle ontbrekende tegels in het gebied. Rapporteert (klaar, totaal); geeft het aantal mislukte terug.</summary>
     public async Task<int> DownloadAsync(GeoBounds bounds, IProgress<(int Done, int Total)> progress, CancellationToken ct)
     {
         var missing = WebMercatorTiles.TilesFor(bounds, MinZoom, MaxZoom)
@@ -81,7 +79,7 @@ public sealed class OfflineMapService
         return failed;
     }
 
-    public static long CacheSizeBytes()
+    public long SizeBytes()
     {
         try
         {
@@ -98,4 +96,22 @@ public sealed class OfflineMapService
         client.DefaultRequestHeaders.UserAgent.ParseAdd("SPOOR-SAR/0.1");
         return client;
     }
+}
+
+/// <summary>De kaartlagen van de app: PDOK-achtergrond en (met server) de dronezones van LVNL.</summary>
+public sealed class OfflineMapService
+{
+    public const string BrtUrlTemplate =
+        "https://service.pdok.nl/brt/achtergrondkaart/wmts/v2_0/standaard/EPSG:3857/{z}/{x}/{y}.png";
+
+    private static string TilesRoot => Path.Combine(FileSystem.AppDataDirectory, "tiles");
+
+    /// <summary>Topografische achtergrondkaart (PDOK BRT), direct bij PDOK.</summary>
+    public TileStore Brt { get; } = new("Kaart", Path.Combine(TilesRoot, "pdok-brt"), BrtUrlTemplate, 12, 17);
+
+    /// <summary>Dronezones via de SPOOR-server (die ze bij PDOK/LVNL ophaalt). Null zonder server.</summary>
+    public TileStore? Drone(string? serverUrl) =>
+        string.IsNullOrWhiteSpace(serverUrl)
+            ? null
+            : new("Dronezones", Path.Combine(TilesRoot, "drone"), serverUrl.TrimEnd('/') + "/tiles/drone/{z}/{x}/{y}.png", 12, 16);
 }

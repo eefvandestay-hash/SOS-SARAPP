@@ -245,7 +245,25 @@ function logout() {
 $("#logout").addEventListener("click", logout);
 
 // ---------- Kaart ----------
-let map, layers;
+let map, layers, droneLayer;
+
+// Klik op de kaart met de dronezone-laag aan: welke zones liggen hier?
+async function showDroneInfo(e) {
+  if (!map.hasLayer(droneLayer) || (typeof drawing !== "undefined" && drawing)) return;
+  const popup = L.popup({ maxWidth: 340 }).setLatLng(e.latlng).setContent("Dronezones opvragen…").openOn(map);
+  const warn = `<div class="muted" style="margin-top:6px">Ter informatie. Tijdelijke beperkingen (NOTAM) staan hier niet in: check altijd GoDrone vóór de vlucht.</div>`;
+  try {
+    const data = await api(`api/dronezones/info?lat=${e.latlng.lat.toFixed(6)}&lon=${e.latlng.lng.toFixed(6)}`);
+    const features = data?.features ?? [];
+    const rows = features.map(f => {
+      const props = Object.entries(f.properties ?? {}).filter(([, v]) => v !== null && v !== "" && typeof v !== "object");
+      return `<div class="item">${props.map(([k, v]) => `<div><span class="muted">${esc(k)}:</span> ${esc(v)}</div>`).join("") || "Zone zonder omschrijving"}</div>`;
+    }).join("");
+    popup.setContent(`<b>Dronezones op deze plek</b>${rows || "<div>Geen zone gevonden in de LVNL-data.</div>"}${warn}`);
+  } catch (err) {
+    popup.setContent(`Zone-informatie niet beschikbaar (${esc(err.message)}).${warn}`);
+  }
+}
 function initMap() {
   map = L.map("map", { zoomControl: true }).setView([52.15, 5.4], 8);
   const brt = L.tileLayer("https://service.pdok.nl/brt/achtergrondkaart/wmts/v2_0/standaard/EPSG:3857/{z}/{x}/{y}.png",
@@ -259,9 +277,14 @@ function initMap() {
     people: L.layerGroup().addTo(map),
     places: L.layerGroup().addTo(map),
   };
+  // Dronezones van LVNL (via de SPOOR-server, die ze bij PDOK ophaalt en bewaart).
+  droneLayer = L.tileLayer("tiles/drone/{z}/{x}/{y}.png",
+    { minZoom: 6, maxNativeZoom: 18, maxZoom: 20, opacity: 0.75, attribution: "Dronezones © LVNL / PDOK" });
   L.control.layers({ "Topografisch": brt, "Luchtfoto": foto }, {
     "Sectoren": layers.segments, "Tracks": layers.tracks, "Waarnemingen": layers.clues, "Zoekers": layers.people,
+    "Dronezones (LVNL)": droneLayer,
   }, { collapsed: true }).addTo(map);
+  map.on("click", showDroneInfo);
   L.control.scale({ imperial: false }).addTo(map);
 }
 
@@ -339,7 +362,7 @@ function render() {
     if (ll.length < 3) continue;
     bounds.push(...ll);
     const active = o.assignments.some(a => a.segmentId === s.id && a.status === "InProgress");
-    L.polygon(ll, { color: active ? "#2e7d32" : "#f57c00", weight: active ? 4 : 2, fillOpacity: 0.12 })
+    L.polygon(ll, { bubblingMouseEvents: false, color: active ? "#2e7d32" : "#f57c00", weight: active ? 4 : 2, fillOpacity: 0.12 })
       .bindTooltip(esc(s.code), { permanent: true, direction: "center", className: "seg-label" + (active ? "" : " grey") })
       .bindPopup(`<b>Sector ${esc(s.code)}</b>${s.name ? " · " + esc(s.name) : ""}<br>
         ${NL.terrain[s.terrain] ?? s.terrain} · ${(areaHa(s.boundary)).toFixed(1)} ha · prioriteit ${s.priority}<br>
@@ -355,7 +378,7 @@ function render() {
   for (const t of o.tracks) {
     if (t.points.length < 2) continue;
     const m = members[t.memberId];
-    L.polyline(t.points, { color: colourOf(t.teamId ?? memberTeam[t.memberId]), weight: 3, opacity: 0.85 })
+    L.polyline(t.points, { bubblingMouseEvents: false, color: colourOf(t.teamId ?? memberTeam[t.memberId]), weight: 3, opacity: 0.85 })
       .bindPopup(`<b>${esc(m?.displayName)}</b><br>${time(t.startedAt)}–${t.endedAt ? time(t.endedAt) : "nu"} · ${(t.lengthMeters / 1000).toFixed(2)} km`)
       .addTo(layers.tracks);
     bounds.push(...t.points);
@@ -365,7 +388,7 @@ function render() {
   layers.people.clearLayers();
   for (const p of o.positions) {
     const stale = (Date.now() - new Date(p.timestamp)) > 5 * 60 * 1000;
-    L.circleMarker([p.latitude, p.longitude], { radius: 8, color: "#fff", weight: 2, fillColor: colourOf(p.teamId ?? memberTeam[p.memberId]), fillOpacity: stale ? 0.4 : 1 })
+    L.circleMarker([p.latitude, p.longitude], { bubblingMouseEvents: false, radius: 8, color: "#fff", weight: 2, fillColor: colourOf(p.teamId ?? memberTeam[p.memberId]), fillOpacity: stale ? 0.4 : 1 })
       .bindTooltip(`<span class="who">${esc(p.callsign || p.name)}</span> · ${ago(p.timestamp)}`, { permanent: true, direction: "right", offset: [8, 0], className: stale ? "stale" : "" })
       .addTo(layers.people);
     bounds.push([p.latitude, p.longitude]);
@@ -376,7 +399,7 @@ function render() {
   const photosOf = (clueId) => o.attachments.filter(a => a.ownerId === clueId && a.remoteUri);
   for (const c of o.clues) {
     const html = clueHtml(c, members, photosOf(c.id));
-    L.circleMarker([c.position.latitude, c.position.longitude], { radius: 9, color: "#fff", weight: 2, fillColor: c.type === "Person" ? "#ff1744" : "#c62828", fillOpacity: 1 })
+    L.circleMarker([c.position.latitude, c.position.longitude], { bubblingMouseEvents: false, radius: 9, color: "#fff", weight: 2, fillColor: c.type === "Person" ? "#ff1744" : "#c62828", fillOpacity: 1 })
       .bindTooltip(esc(c.code), { direction: "top", offset: [0, -8] })
       .bindPopup(html, { maxWidth: 320 })
       .addTo(layers.clues);

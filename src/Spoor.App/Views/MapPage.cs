@@ -43,6 +43,8 @@ public sealed class MapPage : ContentPage, IQueryAttributable
     private readonly TrackRecorder _recorder;
     private readonly AppSession _session;
     private readonly OfflineMapService _offline;
+    private readonly TileStore? _droneStore;
+    private readonly TileLayer? _droneLayer;
 
     private readonly MapControl _mapControl = new();
     private readonly Mapsui.Map _map = new();
@@ -73,11 +75,21 @@ public sealed class MapPage : ContentPage, IQueryAttributable
         _offline = offline;
         Title = "Kaart";
 
-        var source = new HttpTileSource(new GlobalSphericalMercator(), OfflineMapService.UrlTemplate,
-            name: "PDOK BRT", persistentCache: new PdokTileCache(offline));
+        var source = new HttpTileSource(new GlobalSphericalMercator(), offline.Brt.UrlTemplate,
+            name: "PDOK BRT", persistentCache: new FolderTileCache(offline.Brt));
         var tiles = new TileLayer(source) { Name = "PDOK" };
-
         _map.Layers.Add(tiles);
+
+        // Dronezones (LVNL) via de SPOOR-server; alleen als de app met een server verbonden is.
+        _droneStore = session.IsJoined ? offline.Drone(session.ServerUrl) : null;
+        if (_droneStore is not null)
+        {
+            var droneSource = new HttpTileSource(new GlobalSphericalMercator(), _droneStore.UrlTemplate,
+                name: "Dronezones", persistentCache: new FolderTileCache(_droneStore));
+            _droneLayer = new TileLayer(droneSource) { Name = "Dronezones", Opacity = 0.7, Enabled = false };
+            _map.Layers.Add(_droneLayer);
+        }
+
         _map.Layers.Add(_segmentLayer);
         _map.Layers.Add(_trackLayer);
         _map.Layers.Add(_clueLayer);
@@ -85,9 +97,10 @@ public sealed class MapPage : ContentPage, IQueryAttributable
         _map.Navigator.RotationLock = true;
         _mapControl.Map = _map;
 
-        var meButton = MakeButton("Mijn positie", (_, _) => CenterOnMe());
+        var meButton = MakeButton("Ik", (_, _) => CenterOnMe());
         var areaButton = MakeButton("Sector", (_, _) => ZoomToArea());
-        _downloadButton = MakeButton("Kaart offline", async (_, _) => await DownloadAsync());
+        var droneButton = MakeButton("Drone", (_, _) => ToggleDroneZones());
+        _downloadButton = MakeButton("Offline", async (_, _) => await DownloadAsync());
 
         var buttons = new Grid
         {
@@ -96,12 +109,14 @@ public sealed class MapPage : ContentPage, IQueryAttributable
                 new ColumnDefinition(GridLength.Star),
                 new ColumnDefinition(GridLength.Star),
                 new ColumnDefinition(GridLength.Star),
+                new ColumnDefinition(GridLength.Star),
             },
             ColumnSpacing = 8,
         };
         buttons.Add(meButton, 0);
         buttons.Add(areaButton, 1);
-        buttons.Add(_downloadButton, 2);
+        buttons.Add(droneButton, 2);
+        buttons.Add(_downloadButton, 3);
 
         _statusBorder = new Border
         {
@@ -329,6 +344,20 @@ public sealed class MapPage : ContentPage, IQueryAttributable
     /// Zoom naar de sector. Heeft de kaart nog geen afmeting (net geopend), dan gebeurt het
     /// zodra de kaart op het scherm staat.
     /// </summary>
+    private void ToggleDroneZones()
+    {
+        if (_droneLayer is null)
+        {
+            ShowStatus("Dronezones zijn alleen beschikbaar als je bent aangemeld bij een server.");
+            return;
+        }
+        _droneLayer.Enabled = !_droneLayer.Enabled;
+        _droneLayer.DataHasChanged();
+        ShowStatus(_droneLayer.Enabled
+            ? "Dronezones (LVNL) aan. Alleen ter info: tijdelijke beperkingen staan er niet in. Check altijd GoDrone vóór de vlucht."
+            : "Dronezones uit.");
+    }
+
     private void ZoomToArea()
     {
         if (_homeBox is not { } box) return;
@@ -365,10 +394,15 @@ public sealed class MapPage : ContentPage, IQueryAttributable
             return;
         }
 
-        int missing = _offline.CountMissing(area);
+        // Achtergrondkaart en (met server) dronezones samen opslaan.
+        var stores = new List<TileStore> { _offline.Brt };
+        if (_droneStore is not null) stores.Add(_droneStore);
+
+        int missing = stores.Sum(st => st.CountMissing(area));
         if (missing == 0)
         {
-            ShowStatus($"Dit gebied staat al offline op de telefoon ({OfflineMapService.CacheSizeBytes() / 1_048_576.0:0} MB kaart opgeslagen).");
+            double mb = stores.Sum(st => st.SizeBytes()) / 1_048_576.0;
+            ShowStatus($"Dit gebied staat al offline op de telefoon ({mb:0} MB kaart opgeslagen).");
             return;
         }
         if (Connectivity.Current.NetworkAccess != NetworkAccess.Internet)
@@ -378,17 +412,23 @@ public sealed class MapPage : ContentPage, IQueryAttributable
         }
 
         double estimateMb = missing * 0.02;
+        string what = _droneStore is null ? "kaarttegels" : "kaarttegels (kaart en dronezones)";
         bool ok = await DisplayAlertAsync("Kaart offline opslaan?",
-            $"Het zoekgebied plus 500 m rand: {missing} kaarttegels, ongeveer {estimateMb:0} MB. Liefst via wifi.",
+            $"Het zoekgebied plus 500 m rand: {missing} {what}, ongeveer {estimateMb:0} MB. Liefst via wifi.",
             "Opslaan", "Annuleren");
         if (!ok) return;
 
         _downloadCts = new CancellationTokenSource();
         _downloadButton.Text = "Stoppen";
-        var progress = new Progress<(int Done, int Total)>(p => ShowStatus($"Kaart opslaan… {p.Done} / {p.Total}", keep: true));
         try
         {
-            int failed = await _offline.DownloadAsync(area, progress, _downloadCts.Token);
+            int failed = 0;
+            foreach (var store in stores)
+            {
+                var progress = new Progress<(int Done, int Total)>(p =>
+                    ShowStatus($"{store.Name} opslaan… {p.Done} / {p.Total}", keep: true));
+                failed += await store.DownloadAsync(area, progress, _downloadCts.Token);
+            }
             ShowStatus(failed == 0
                 ? "Kaart van het zoekgebied staat offline op de telefoon."
                 : $"Klaar, maar {failed} tegels mislukt. Tik nogmaals om ze opnieuw te proberen.");
@@ -401,7 +441,7 @@ public sealed class MapPage : ContentPage, IQueryAttributable
         {
             _downloadCts.Dispose();
             _downloadCts = null;
-            _downloadButton.Text = "Kaart offline";
+            _downloadButton.Text = "Offline";
         }
     }
 
